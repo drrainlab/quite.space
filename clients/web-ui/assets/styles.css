@@ -3077,17 +3077,8 @@
 body.hidden-tab .sky,
 body.unfocused .sky { animation-play-state: paused; }
 
-/* ---- nav row: five instruments on a panel ----
-   These were five identical pills, so the eye had to read every label to
-   find anything. Each action now carries a drawn mark and its own hue, and
-   the button gets a faint horizontal grain — a nod to a console readout,
-   kept quiet enough that the row still recedes when you are not looking for
-   it. The hue is a per-button custom property so everything downstream
-   (mark, rail, hover glow, focus ring) stays in one family automatically. */
-.nav-row { display: flex; gap: 6px; flex-wrap: wrap; }
-/* The four ways in and "me" are drawn in the UI-2 block at the end of this
-   file: flat text, one tinted pill, one round avatar. What stays here is the
-   mark itself, which the space's own actions share. */
+/* Shared line icons for the app header and navigation drawer. */
+.nav-row { display: flex; gap: 2px; }
 .nav-mark {
   width: 15px; height: 15px; flex: none;
   fill: none; stroke: currentColor; stroke-width: 1.4;
@@ -3887,16 +3878,10 @@ button:hover > .act-mark, button:focus-visible > .act-mark { opacity: 1; }
    Two of those are about the app, and a person inside a conversation has
    already chosen the app. */
 @media (max-width: 600px) {
-  /* The navigation, now living in the pane the hamburger opens. Full-width
-     rows there, with their labels back — there is room for words in a pane
-     and never was in a header. */
+  /* The same four actions move into the phone's navigation drawer. */
   #navExtras { display: flex; flex-direction: column; gap: 8px;
     padding: 12px 12px 12px; border-bottom: 1px solid var(--line); }
-  #navExtras .nav-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  #navExtras .nav-act { width: 100%; justify-content: flex-start;
-    min-height: 46px; padding: 0 14px; border-radius: 13px; }
-  #navExtras .nav-label { display: inline; }        /* the word comes back */
-  #navExtras .nav-mark { width: 17px; height: 17px; }
+  #navExtras .nav-row { justify-content: space-between; }
   /* The radio line, WHEN THERE IS A RADIO. Empty it still claimed 44 px of
      the pane and left a hole between the buttons and the search field big
      enough to look like a mistake. (The gear stays in the header.) */
@@ -4588,7 +4573,6 @@ header .brand-mark {
    relative to the line box — never quite on the axis of the drawn ones. */
 header #tglNav .nav-mark, header #settingsBtn .nav-mark { width: 17px; height: 17px; opacity: 1; }
 header .icon-btn { font-size: 16px; }
-.nav-row { gap: 2px; }
 .nav-act {
   position: relative;
   display: inline-flex; align-items: center; gap: 7px;
@@ -4601,16 +4585,16 @@ header .icon-btn { font-size: 16px; }
   color: var(--fg);
   background: color-mix(in srgb, var(--fg) 7%, transparent);
 }
-/* The one pill: making a place is the thing this row exists for. Tinted,
-   not filled — a saturated slab in the header would out-shout the room. */
-.nav-act[data-act="create"] {
-  color: var(--fg); padding: 0 14px;
-  background: color-mix(in srgb, var(--acc) 22%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 38%, transparent);
+.nav-row .nav-act {
+  width: 40px; height: 40px; padding: 0; justify-content: center;
 }
-.nav-act[data-act="create"] .nav-mark { color: var(--acc); opacity: 1; }
-.nav-act[data-act="create"]:hover, .nav-act[data-act="create"]:focus-visible {
-  background: color-mix(in srgb, var(--acc) 32%, transparent);
+.nav-row .nav-mark {
+  width: 23px; height: 23px; stroke-width: 1.8; opacity: 1; pointer-events: none;
+}
+.nav-row .nav-act[data-act="create"] { color: var(--acc); }
+.nav-row .sig-count { top: 0; right: -2px; }
+@media (pointer: coarse), (max-width: 600px) {
+  .nav-row .nav-act { width: 44px; height: 44px; }
 }
 /* "me" is a face, not a word: one round avatar (app.js fills .me-av with
    this device's own glyph; the drawn mark stands in until it has). */
@@ -4999,8 +4983,6 @@ body.pane-open #content::after {
   background-image: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0) 60%);
   box-shadow: var(--edge-light), 0 6px 16px -8px color-mix(in srgb, var(--acc) 70%, transparent);
 }
-.nav-act[data-act="create"] { box-shadow: var(--edge-light),
-  inset 0 0 0 1px color-mix(in srgb, var(--acc) 34%, transparent); }
 
 /* -- dialogs are sheets -- */
 dialog {
@@ -5210,7 +5192,6 @@ body.nav-resizing { user-select: none; cursor: col-resize; }
   #composer button[type="submit"] { width: auto; min-width: 44px; min-height: 44px; height: auto; border-radius: 12px; }
   #composer button[type="submit"]::before { content: "\27A4"; }
   #composer .ic { width: 44px; height: 44px; }
-  #navExtras .nav-act { min-height: 44px; padding: 0 14px; }
 }
 /* ==== end UI-2 ==== */
 
