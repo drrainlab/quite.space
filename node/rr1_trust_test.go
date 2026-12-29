@@ -14,7 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net"
 	"testing"
+	"time"
 
 	"github.com/drrainlab/quiet_places/transports/relay"
 	"github.com/drrainlab/quiet_places/transports/relayserver"
@@ -173,4 +175,37 @@ func TestDialRelayUsesTheConfirmedPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Close()
+}
+
+func TestCloseCancelsPendingRelayHandshake(t *testing.T) {
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	withRelayRegistry(t, RelayDescriptor{
+		ID: "silent", Endpoint: ln.Addr().String(), Official: true,
+		ProtocolMin: 1, ProtocolMax: 1, SPKIPins: []string{"unused"},
+	})
+	dir := t.TempDir()
+	rt := openRuntime(t, dir, "alice")
+	// Accept the TCP connection but never answer the TLS ClientHello.
+	ln.SetDeadline(time.Now().Add(5 * time.Second))
+	conn, err := ln.Accept()
+	if err != nil {
+		rt.Close()
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	done := make(chan struct{})
+	go func() { rt.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		conn.Close()
+		<-done
+		t.Fatal("Close waited for the relay handshake")
+	}
+	ln.Close()
+	openRuntime(t, dir, "alice").Close()
 }

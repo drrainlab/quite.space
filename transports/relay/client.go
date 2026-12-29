@@ -8,6 +8,7 @@
 package relay
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strings"
@@ -153,11 +154,16 @@ func DialClient(addr string) (*Client, error) {
 // peer's pin during the handshake; returning an error aborts the
 // connection before any protocol byte flows.
 func DialClientPinned(addr string, verify func(pin string) error) (*Client, error) {
+	return DialClientPinnedContext(context.Background(), addr, verify)
+}
+
+// DialClientPinnedContext lets a shutting-down runtime cancel a pending dial.
+func DialClientPinnedContext(ctx context.Context, addr string, verify func(pin string) error) (*Client, error) {
 	node, err := lan.NewNodeWithMaxPacket(lan.RelayMaxPacket)
 	if err != nil {
 		return nil, err
 	}
-	c, err := node.DialPinned(addr, verify)
+	c, err := node.DialPinnedContext(ctx, addr, verify)
 	if err != nil {
 		return nil, err
 	}

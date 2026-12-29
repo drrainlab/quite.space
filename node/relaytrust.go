@@ -16,6 +16,7 @@
 package node
 
 import (
+	"context"
 	"errors"
 	"net"
 	"strings"
@@ -74,6 +75,22 @@ func pinVerifier(endpoint string, pins []string) func(string) error {
 	}
 }
 
+// A pending dial holds its pool lane until it returns. Stop it before
+// closeAll waits for that lane or a silent peer can keep the profile locked.
+func (r *Runtime) dialPinnedRelay(addr string, pins []string) (*relay.Client, error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-r.stop:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	c, err := relay.DialClientPinnedContext(ctx, addr, pinVerifier(addr, pins))
+	return c, unwrapPinError(err)
+}
+
 // dialRelay opens a relay connection under the right trust profile.
 func (r *Runtime) dialRelay(addr string) (*relay.Client, error) {
 	// Official entry for this endpoint? Its pin set decides.
@@ -84,16 +101,14 @@ func (r *Runtime) dialRelay(addr string) (*relay.Client, error) {
 		if len(d.SPKIPins) == 0 {
 			return relay.DialClient(addr) // official local-lan (local-dev)
 		}
-		c, err := relay.DialClientPinned(addr, pinVerifier(addr, d.SPKIPins))
-		return c, unwrapPinError(err)
+		return r.dialPinnedRelay(addr, d.SPKIPins)
 	}
 	if loopbackAddr(addr) {
 		return relay.DialClient(addr)
 	}
 	// Custom, non-local: a confirmed TOFU pin or nothing.
 	if pin, ok := r.loadRelayState().TrustedPin(addr); ok {
-		c, err := relay.DialClientPinned(addr, pinVerifier(addr, []string{pin}))
-		return c, unwrapPinError(err)
+		return r.dialPinnedRelay(addr, []string{pin})
 	}
 	return nil, ErrRelayNeedsTrust{Endpoint: addr}
 }

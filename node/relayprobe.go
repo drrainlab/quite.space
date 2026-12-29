@@ -352,6 +352,11 @@ func (r *Runtime) startAutomaticRelay(interval time.Duration) {
 		// outside: on a fresh install there is no last-known-good to fall
 		// back on, so the first minute of the app's life decides everything.
 		for attempt := 0; ; attempt++ {
+			select {
+			case <-r.stop:
+				return
+			default:
+			}
 			fingerprint = networkFingerprint()
 			if primary, _ := r.runAutoSelection(); primary != "" {
 				if ref, err := ParseRelayRef(primary); err == nil {

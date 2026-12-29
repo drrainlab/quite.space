@@ -9,6 +9,7 @@
 package lan
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -296,6 +297,12 @@ func SPKIPin(rawCert []byte) (string, error) {
 // CA/hostname machinery stays off — on this path the pin IS the identity,
 // and certificate validity windows are irrelevant to it.
 func (n *Node) DialPinned(addr string, verify func(pin string) error) (*Conn, error) {
+	return n.DialPinnedContext(context.Background(), addr, verify)
+}
+
+// DialPinnedContext bounds TCP setup and the TLS handshake together.
+// Canceling ctx after a successful dial leaves the connection usable.
+func (n *Node) DialPinnedContext(ctx context.Context, addr string, verify func(pin string) error) (*Conn, error) {
 	cfg := &tls.Config{
 		InsecureSkipVerify: true, MinVersion: tls.VersionTLS13,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
@@ -309,7 +316,8 @@ func (n *Node) DialPinned(addr string, verify func(pin string) error) (*Conn, er
 			return verify(pin)
 		},
 	}
-	c, err := tls.Dial("tcp", addr, cfg)
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: cfg}
+	c, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
