@@ -224,8 +224,17 @@ func NewParticipantFromManifest(prin id.PrincipalID, dev *identity.Device,
 // name, chaining Previous to the current frame's hash so members' registries
 // accept it. Returns the new signed frame to persist and republish.
 func (p *Participant) Rename(name string) ([]byte, error) {
+	return p.UpdateProfile(name, p.Manifest.AvatarJPEG)
+}
+
+// UpdateProfile signs a replacement profile on the existing revision chain.
+func (p *Participant) UpdateProfile(name string, avatar []byte) ([]byte, error) {
 	m := *p.Manifest
 	m.DeclaredLabels = []string{name}
+	if len(avatar) > manifest.MaxAvatarBytes {
+		return nil, errors.New("avatar exceeds 4096 bytes")
+	}
+	m.AvatarJPEG = append([]byte(nil), avatar...)
 	prev := manifest.Hash(p.ManifestFrame)
 	m.Revision = p.Manifest.Revision + 1
 	m.Previous = &prev

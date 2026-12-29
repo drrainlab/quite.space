@@ -121,6 +121,12 @@
           <path d="M6.7 9.3a2.7 2.7 0 0 0 3.8 0l2-2a2.7 2.7 0 0 0-3.8-3.8l-.9.9"/>
           <path d="M9.3 6.7a2.7 2.7 0 0 0-3.8 0l-2 2a2.7 2.7 0 0 0 3.8 3.8l.9-.9" opacity=".55"/>
         </svg><span class="act-label" data-i18n="ui.convbar.share_link.label">Share link</span></button>
+      <button id="spaceAvatarBtn" class="icon-btn" style="display:none" type="button" data-i18n-title="ui.spaceAvatar.title" data-i18n-aria="ui.spaceAvatar.title" aria-label="Space avatar">
+        <svg class="act-mark" viewBox="0 0 16 16" aria-hidden="true">
+          <rect x="2" y="2" width="12" height="12" rx="3"/>
+          <circle cx="6" cy="6" r="1.25"/>
+          <path d="M2.5 12 6 9l2 1.5 3-3 3 3"/>
+        </svg><span class="act-label" data-i18n="ui.spaceAvatar.title">Space avatar</span></button>
       <button id="customizeBtn" class="icon-btn" style="display:none" data-on-click="15" title="Customize" data-i18n-title="ui.convbar.customize.title" aria-label="Customize space" data-i18n-aria="ui.convbar.customize.aria">
         <svg class="act-mark" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M8 1.9a6.1 6.1 0 1 0 0 12.2c.85 0 1.35-.55 1.35-1.25 0-.75-.65-1.15-.65-1.85 0-.6.5-1 1.1-1h1.25A3.05 3.05 0 0 0 14.1 6.95C14.1 4.15 11.4 1.9 8 1.9Z"/>
@@ -1343,6 +1349,24 @@
   </div>
 </dialog>
 
+<dialog id="dlgSpaceAvatar" aria-labelledby="spaceAvatarTitle">
+  <h3 id="spaceAvatarTitle" data-i18n="ui.spaceAvatar.title">Space avatar</h3>
+  <div id="spaceAvatarPreview" aria-hidden="true"></div>
+  <p id="spaceAvatarName"></p>
+  <div class="avatar-editor">
+    <p class="hint" data-i18n="ui.spaceAvatar.scope">Visible to everyone in this space. Earlier photos may remain in its history.</p>
+    <input id="spaceAvatarFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+    <button type="button" id="spaceAvatarChoose" class="btn-filled" data-i18n="ui.avatar.choose">Choose photo</button>
+    <button type="button" id="spaceAvatarRemove" data-i18n="ui.avatar.remove" hidden>Remove photo</button>
+    <div id="spaceAvatarConfirm" hidden>
+      <button type="button" id="spaceAvatarCancel" data-i18n="ui.avatar.cancel">Cancel</button>
+      <button type="button" id="spaceAvatarSave" class="btn-filled" data-i18n="ui.avatar.save">Save avatar</button>
+    </div>
+    <div id="spaceAvatarError" role="alert"></div>
+    <button type="button" id="spaceAvatarClose" class="btn-plain" data-i18n="ui.spaceAvatar.close">Close</button>
+  </div>
+</dialog>
+
 <dialog id="dlgCustomize" class="sheet">
   <h3 data-i18n="ui.cust.title">Customize this space</h3>
   <p class="hint" data-i18n="ui.cust.preview" id="custPreview" style="margin-left:4px">A signed appearance for everyone here.</p>
@@ -1454,6 +1478,17 @@
   <div id="meGlyph" style="text-align:center;margin:8px 0"></div>
   <p class="out" id="meName" style="text-align:center;color:var(--fg);font-size:16px"></p>
   <p class="hint" id="meDeviceName" style="text-align:center"></p>
+  <div id="avatarEditor" class="avatar-editor">
+    <input id="avatarFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+    <button type="button" id="avatarChoose" data-i18n="ui.avatar.choose">Choose photo</button>
+    <button type="button" id="avatarRemove" data-i18n="ui.avatar.remove" hidden>Remove photo</button>
+    <div id="avatarConfirm" hidden>
+      <p class="hint" data-i18n="ui.avatar.scope">Shared in all spaces you can write to, including public ones. Previous photos may remain in history.</p>
+      <button type="button" id="avatarCancel" data-i18n="ui.avatar.cancel">Cancel</button>
+      <button type="button" id="avatarSave" class="btn-filled" data-i18n="ui.avatar.save">Save avatar</button>
+    </div>
+    <div id="avatarError" role="alert"></div>
+  </div>
   <!-- UX-3: one overview, and each task opens from it. The old modal
        held identity, verification, a new conversation, backup, restore
        and a rename on one screen; the person had to read all of it to
@@ -1678,6 +1713,7 @@
 <script src="chime-dsp.js"></script>
 <script src="chime.js"></script>
 <script src="glyphs.js"></script>
+<script src="avatars.js"></script>
 <script src="icons.js"></script>
 <script src="library.js"></script>
 <script src="sky.js"></script>

@@ -182,6 +182,7 @@ func (a *APIServer) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", a.auth(a.handleStatus))
 	mux.HandleFunc("GET /api/onboarding", a.auth(a.handleOnboarding))
+	mux.HandleFunc("PUT /api/identity/avatar", a.auth(a.handleSetAvatar))
 	mux.HandleFunc("POST /api/identity/name", a.auth(a.handleSetName))
 	mux.HandleFunc("GET /api/devices", a.auth(a.handleDevices))
 	mux.HandleFunc("POST /api/devices/{id}/revoke", a.auth(a.handleRevokeDevice))
@@ -231,6 +232,7 @@ func (a *APIServer) Handler() http.Handler {
 	mux.HandleFunc("POST /api/spaces/{id}/assets/{asset}/fetch", a.auth(a.handleFetchAsset))
 	mux.HandleFunc("POST /api/spaces/{id}/reactions", a.auth(a.handleResonance))
 	mux.HandleFunc("GET /api/spaces/{id}/resonance/palette", a.auth(a.handleGetResonancePalette))
+	mux.HandleFunc("PUT /api/spaces/{id}/avatar", a.auth(a.handleSetSpaceAvatar))
 	mux.HandleFunc("PUT /api/spaces/{id}/resonance/palette", a.auth(a.handleSetResonancePalette))
 	mux.HandleFunc("GET /api/spaces/{id}/resonance/{target}/actors", a.auth(a.handleResonanceActors))
 	mux.HandleFunc("POST /api/spaces/{id}/presence", a.auth(a.handlePresence))
@@ -523,6 +525,7 @@ func (a *APIServer) spaceID(r *http.Request) (id.TerminalID, error) {
 // ---- Handlers ----
 
 type statusResp struct {
+	Avatar      []byte `json:"avatar,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 	// PrincipalID is the raw id an external instrument names as its
 	// controller (QI-M): the dev stand hands it to the board.
@@ -602,6 +605,54 @@ func (a *APIServer) handleOnboarding(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// The UI sends only the cropped thumbnail. An explicit empty string resets
+// it, while a missing field must never clear a profile by accident.
+func readAvatar(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	body, err := readBody[struct {
+		Avatar *[]byte `json:"avatar"`
+	}](r)
+	if err != nil || body.Avatar == nil {
+		httpErr(w, http.StatusBadRequest, errors.New("expected a base64 JPEG or an empty string"))
+		return nil, false
+	}
+	return *body.Avatar, true
+}
+
+func (a *APIServer) handleSetSpaceAvatar(w http.ResponseWriter, r *http.Request) {
+	tid, err := a.spaceID(r)
+	if err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	photo, ok := readAvatar(w, r)
+	if !ok {
+		return
+	}
+	if err := a.rt.SetSpaceAvatar(tid, photo); err != nil {
+		httpErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *APIServer) handleSetAvatar(w http.ResponseWriter, r *http.Request) {
+	photo, ok := readAvatar(w, r)
+	if !ok {
+		return
+	}
+	var warning string
+	if err := a.rt.SetAvatar(photo); err != nil {
+		var unpublished *RenameUnpublishedError
+		if !errors.As(err, &unpublished) {
+			httpErr(w, http.StatusBadRequest, err)
+			return
+		}
+		warning = unpublished.Error()
+	}
+	writeJSON(w, map[string]any{"avatar": a.rt.avatarJPEG(), "warning": warning})
+}
+
 func (a *APIServer) handleSetName(w http.ResponseWriter, r *http.Request) {
 	body, err := readBody[struct {
 		Name string `json:"name"`
@@ -644,6 +695,7 @@ func deviceName() string {
 
 func (a *APIServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 	var resp statusResp
+	resp.Avatar = a.rt.avatarJPEG()
 	resp.Fingerprint = a.rt.Fingerprint()
 	resp.PrincipalID = a.rt.PrincipalID.Hex()
 	resp.DeviceID = a.rt.Device.ID.Hex()
@@ -764,7 +816,10 @@ type spaceResp struct {
 	Display displayResp `json:"display"`
 	// Dyad: exactly one other person here. The Navigator's People section
 	// reads THIS, never display.key — see node/display.go isDisplayDyad.
-	Dyad bool `json:"dyad,omitempty"`
+	Dyad          bool   `json:"dyad,omitempty"`
+	PeerPrincipal string `json:"peer_principal,omitempty"`
+	PeerAvatar    []byte `json:"peer_avatar,omitempty"`
+	Avatar        []byte `json:"avatar,omitempty"`
 	// AI marks the local assistant's space, so the Navigator draws it as
 	// what it is rather than as a person or an ordinary room (AI-0).
 	AI            bool          `json:"ai,omitempty"`
@@ -830,8 +885,9 @@ func (a *APIServer) handleSpaces(w http.ResponseWriter, r *http.Request) {
 		_ = a.rt.withSpace(s.ID, func(st *spaceState) error {
 			_, c := st.space.Character()
 			resp.Character = characterOf(c)
+			resp.Avatar = st.space.State.SpaceAvatar()
 			resp.Last = a.lastMomentLocked(st)
-			resp.People = peopleHereLocked(st, a.rt.PrincipalID)
+			resp.projectPeople(st.space.MemberCards(0), a.rt.PrincipalID)
 			pol := st.space.Policy()
 			if pol.IsPublic() {
 				resp.Visibility = string(pol.Visibility)
@@ -1500,6 +1556,7 @@ func (a *APIServer) handleMintInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 type memberResp struct {
+	Avatar         []byte   `json:"avatar,omitempty"`
 	Terminal       string   `json:"terminal"`
 	Principal      string   `json:"principal"`
 	Name           string   `json:"name"`
@@ -1570,6 +1627,9 @@ func (a *APIServer) handleMembers(w http.ResponseWriter, r *http.Request) {
 		}
 		if m, ok := byPerson[c.Principal]; ok {
 			m.devs++
+			if len(m.card.AvatarJPEG) == 0 {
+				m.card.AvatarJPEG = c.AvatarJPEG
+			}
 			if c.Presence.Known && (!m.card.Presence.Known ||
 				c.Presence.AgeSeconds < m.card.Presence.AgeSeconds) {
 				m.card.Presence = c.Presence
@@ -1587,7 +1647,7 @@ func (a *APIServer) handleMembers(w http.ResponseWriter, r *http.Request) {
 	out := make([]memberResp, 0, len(cards))
 	for _, c := range cards {
 		m := memberResp{
-			Terminal: c.Terminal.Hex(), Principal: c.Principal.Hex(), Name: c.Name,
+			Terminal: c.Terminal.Hex(), Principal: c.Principal.Hex(), Name: c.Name, Avatar: c.AvatarJPEG,
 			Kind: c.Kind, Agency: c.Agency,
 			AIPresent: c.AIPresent, Autonomy: terminals.AutonomyLabel(c.Autonomy),
 			Model: "not specified", IOMode: c.IOMode,

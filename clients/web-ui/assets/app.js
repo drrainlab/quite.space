@@ -1316,9 +1316,10 @@ async function refresh() {
     // a flicker for nothing.
     const meAv = document.getElementById('meAv');
     const meId = status.principal_id || status.device_id || '';
-    if (meAv && meId && meAv.dataset.id !== meId && typeof glyphSVG === 'function') {
+    if (meAv && meId && (meAv.dataset.id !== meId || meAv.dataset.photo !== (status.avatar || ""))) {
       meAv.dataset.id = meId;
-      meAv.innerHTML = glyphSVG(meId, 'human', 30);
+      meAv.dataset.photo = status.avatar || '';
+      meAv.innerHTML = profileAvatar(meId, status.avatar, 34);
     }
 
     // A node number is Meshtastic's own vocabulary, and an RNode has none —
@@ -2119,6 +2120,7 @@ function convMoreToggle(ev, btn) {
 function toggleMembers() { togglePanel('info'); }
 
 async function refreshSpace() {
+  const spaceId = current;
   const sp = currentSpace();
   const char = sp?.character;
   applyTheme(char);
@@ -2170,6 +2172,7 @@ async function refreshSpace() {
   convTitleEl.title = sp?.owned ? 'Rename — for this device only' : '';
   convTitleEl.onclick = sp?.owned ? () => startRename(sp) : null;
   document.getElementById('inviteBtn').style.display = (sp?.owned && !sp?.visibility) ? '' : 'none';
+  document.getElementById('spaceAvatarBtn').style.display = sp?.owned && sp.can_write ? '' : 'none';
   document.getElementById('customizeBtn').style.display = sp?.owned ? '' : 'none';
   document.getElementById('resPalBtn').style.display = sp?.owned ? '' : 'none';
   renderPublicSurface(sp);
@@ -2200,7 +2203,9 @@ async function refreshSpace() {
   presenceSetStates([...new Set(char?.presence || [])], char?.presence_glyphs);
 
   await RES.load(current); // palette must exist before rows render
-  const entries = await fetchEntries(current);
+  if (spaceId !== current) return;
+  const entries = await fetchEntries(spaceId);
+  if (spaceId !== current) return;
   const log = document.getElementById('log');
   // NEVER ASK THE PREVIOUS ROOM WHETHER TO STICK. On a switch this read the
   // scroll position of the log that was still showing the OLD space — so
@@ -2380,12 +2385,16 @@ async function refreshSpace() {
   document.getElementById('cards').innerHTML = '';
   document.getElementById('honesty').innerHTML = honestyParts(st).join(' · ');
 
-  const members = await api(`/api/spaces/${current}/members`);
+  if (spaceId !== current) return;
+  const members = await api(`/api/spaces/${spaceId}/members`);
+  if (spaceId !== current) return;
+  updateAvatars(spaceId, members);
   // Resident USB stand (QI-M4): the plugs this machine sees + the stand's
   // life. Tolerant of an older node without the door — the panel simply
   // has no socket then.
   let usbStand = null;
   try { usbStand = await api('/api/instruments/serial'); } catch (e) { }
+  if (spaceId !== current) return;
   const usbPorts = (usbStand && usbStand.ports) || [];
   const usbSt = (usbStand && usbStand.status) || {};
   // Volatile fields (last frame time) stay OUT of the redraw signature.
@@ -2405,7 +2414,9 @@ async function refreshSpace() {
   // their presence, the instrument readings, the relic's event count, the
   // space and its name, the view mode, and the locale — a language switch
   // must still redraw.
+  const compactActions = window.matchMedia('(max-width: 600px)').matches;
   const panelSig = JSON.stringify([current, st.events, st.observations,
+    compactActions, sp?.owned, sp?.can_write,
     char?.relic, members, PROTOCOL, usbSig, [...openInstruments].sort(),
     spaceName(currentSpace() || {}),
     typeof localeName === 'function' ? localeName() : '']);
@@ -2475,7 +2486,7 @@ async function refreshSpace() {
     }
     const glyphCls = 'glyph g24' + (here ? ' present' : '') + (arriving ? ' pulse-in' : '');
     let inner =
-      `<div class="mhead"><span class="${glyphCls}">${glyphSVG(m.principal || m.terminal, glyphType, 24)}</span>` +
+      `<div class="mhead"><span class="${glyphCls}">${glyphType === 'human' ? memberAvatar(m.principal, 24) : glyphSVG(m.principal || m.terminal, glyphType, 24)}</span>` +
       `<span class="mname">${esc(name)}</span>${kindBadge}</div>` + pres;
     if (m.ai_present)
       inner += `<div class="ai-note">AI · ${esc(m.autonomy)} · model ${esc(m.model)}</div>`;
@@ -2672,10 +2683,11 @@ async function refreshSpace() {
   // poll: a relocated button would be destroyed a second later. The originals
   // stay in the bar for wider screens and are hidden by CSS at this width, so
   // there is one definition of each action and one place it is wired.
-  if (window.matchMedia('(max-width: 600px)').matches) {
+  if (compactActions) {
     const acts = [];
     if (sp?.owned && !sp?.visibility) acts.push(['invite', () => openPassCurrent()]);
     if (sp?.owned) {
+      if (sp.can_write) acts.push([t('ui.spaceAvatar.title'), openSpaceAvatar]);
       acts.push([t('space.customize') || 'Appearance', () => openCustomize()]);
       acts.push([t('space.palette') || 'Reaction palette', () => openResPaletteEditor()]);
     }
@@ -3368,7 +3380,7 @@ async function obSubmitName() {
     // The name is set; a space that did not take it yet is said, not hidden.
     if (res && res.warning) alert(res.warning);
     document.getElementById('obGlyph').innerHTML =
-      `<span class="glyph" style="width:56px;height:56px">${glyphSVG(onboardInfo.fingerprint, 'human', 56)}</span>`;
+      `<span class="glyph" style="width:56px;height:56px">${profileAvatar(status?.principal_id || onboardInfo.fingerprint, status?.avatar, 56)}</span>`;
     document.getElementById('obWho').textContent = onboardInfo.name;
     document.getElementById('obDevice').textContent = onboardInfo.device_name;
     obStep('done');
@@ -3379,8 +3391,15 @@ function obFinish() { dlgWelcome.close(); refresh(); }
 
 function showIdentity() {
   const fp = status.fingerprint;
-  document.getElementById('meGlyph').innerHTML =
-    `<span class="glyph" style="width:56px;height:56px">${glyphSVG(fp, 'human', 56)}</span>`;
+  avatarEditor.reset({
+    photo: status.avatar,
+    path: '/api/identity/avatar',
+    render(photo) {
+      document.getElementById('meGlyph').innerHTML =
+        profileAvatar(status.principal_id || status.device_id, photo, 80);
+    },
+    saved(res) { status.avatar = res.avatar; },
+  });
   if (typeof refreshBackupState === 'function') refreshBackupState();
   document.getElementById('meName').textContent = (onboardInfo && onboardInfo.name) || 'me';
   document.getElementById('meDeviceName').textContent = (onboardInfo && onboardInfo.device_name) || 'this device';
@@ -3994,7 +4013,12 @@ function renderEntry(log, e, fresh, grouped) {
     const av = document.createElement('span');
     av.className = 'msg-av glyph';
     av.setAttribute('aria-hidden', 'true');
-    av.innerHTML = glyphSVG(e.author, e.produced_by === 'human' ? 'human' : 'device', 32);
+    if (e.produced_by === 'human') {
+      av.dataset.avatarId = e.author_full || e.author;
+      av.innerHTML = memberAvatar(av.dataset.avatarId, 32);
+    } else {
+      av.innerHTML = glyphSVG(e.author, 'device', 32);
+    }
     d.appendChild(av);
   }
   // Media that stands on its own — no answer quoted above it, nothing a

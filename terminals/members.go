@@ -67,8 +67,9 @@ type MemberCard struct {
 	Terminal id.TerminalID
 	// Principal controls this terminal; Name is its self-declared display
 	// label (the human-readable identity, a claim — never verified).
-	Principal id.PrincipalID
-	Name      string
+	Principal  id.PrincipalID
+	Name       string
+	AvatarJPEG []byte
 	// Everything below the line is the member's own signed declaration —
 	// a claim, not a verified fact (invariant §2.3).
 	Kind           string
@@ -145,6 +146,7 @@ func (s *Space) MemberCards(nowUnix uint64) []MemberCard {
 			Terminal:       t.ID,
 			Principal:      m.Controller,
 			Name:           name,
+			AvatarJPEG:     m.AvatarJPEG,
 			Kind:           m.Kind.String(),
 			Agency:         m.AgencyMode.String(),
 			AIPresent:      m.AIPresent,

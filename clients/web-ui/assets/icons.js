@@ -53,10 +53,13 @@ function spaceIconSVG(name, size = 24, color = 'currentColor') {
   return svg;
 }
 
-// spaceAvatarSVG is the one call the list, the header and the cards
-// share: the named icon in the room's hue when the manifest names one
-// the client knows, the generated glyph otherwise.
+// An explicit space photo wins even in a two-person room. Removing it
+// restores the peer, named icon or generated space glyph.
 function spaceAvatarSVG(sp, size = 24) {
+  if (sp?.avatar) return profileAvatar(sp.id, sp.avatar, size);
+  if (sp?.peer_principal && typeof profileAvatar === 'function') {
+    return profileAvatar(sp.peer_principal, sp.peer_avatar, size);
+  }
   const name = sp && sp.character && sp.character.icon;
   if (name && SPACE_ICON_PATHS[name]) {
     const col = (typeof glyphColor === 'function') ? glyphColor(sp.id) : 'currentColor';

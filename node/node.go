@@ -5,6 +5,7 @@
 package node
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -1365,6 +1366,7 @@ func (r *Runtime) MintInvite(tid id.TerminalID, dev id.DeviceID, xpub [32]byte) 
 		return "", err
 	}
 	r.persistEpochsLocked(tid, st.space)
+	r.Self.ShareCurrentAvatar(st.space)
 	return base64.StdEncoding.EncodeToString(invite), nil
 }
 
@@ -1488,6 +1490,9 @@ func (e *RenameUnpublishedError) Error() string {
 	for i, tid := range e.Spaces {
 		parts[i] = fmt.Sprintf("%s: %v", tid, e.Errs[i])
 	}
+	if e.Name == "" {
+		return fmt.Sprintf("node: avatar saved locally, but publication failed in %s", strings.Join(parts, "; "))
+	}
 	return fmt.Sprintf("node: your name is now %q and is saved, but it could not be published into %s — publishing is retried when the space next opens",
 		e.Name, strings.Join(parts, "; "))
 }
@@ -1523,18 +1528,65 @@ func (r *Runtime) SetName(name string) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.updateProfileLocked(name, r.Self.Manifest.AvatarJPEG)
+}
+
+// SetSpaceAvatar writes a signed space event. The log is the only copy
+// needed for restoring this setting, including after an explicit removal.
+func (r *Runtime) SetSpaceAvatar(tid id.TerminalID, photo []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	st, ok := r.spaces[tid]
+	if !ok {
+		return errors.New("node: unknown space")
+	}
+	if !r.ks.Spaces[tid].Owned {
+		return errors.New("node: only the owner can change the space avatar")
+	}
+	if err := r.canWrite(st); err != nil {
+		return err
+	}
+	if bytes.Equal(photo, st.space.State.SpaceAvatar()) {
+		return nil
+	}
+	return r.Self.PublishSpaceAvatar(st.space, photo)
+}
+
+// SetAvatar republishes the local terminal's profile. An empty image clears it.
+func (r *Runtime) SetAvatar(avatar []byte) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if bytes.Equal(avatar, r.Self.Manifest.AvatarJPEG) {
+		return nil
+	}
+	return r.updateProfileLocked("", avatar)
+}
+
+func (r *Runtime) avatarJPEG() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return bytes.Clone(r.Self.Manifest.AvatarJPEG)
+}
+
+func (r *Runtime) updateProfileLocked(name string, avatar []byte) error {
 	prevManifest, prevFrame := r.Self.Manifest, r.Self.ManifestFrame
 	prevName, prevKsFrame := r.ks.DisplayName, r.ks.SelfManifestFrame
-	frame, err := r.Self.Rename(name)
+	display := name
+	if display == "" {
+		display = r.displayNameLocked()
+	}
+	frame, err := r.Self.UpdateProfile(display, avatar)
 	if err != nil {
 		return err
 	}
-	r.ks.DisplayName = name
+	if name != "" {
+		r.ks.DisplayName = name
+	}
 	r.ks.SelfManifestFrame = frame
 	if err := r.saveKeystore(); err != nil {
 		r.Self.Manifest, r.Self.ManifestFrame = prevManifest, prevFrame
 		r.ks.DisplayName, r.ks.SelfManifestFrame = prevName, prevKsFrame
-		return fmt.Errorf("node: saving the new name: %w", err)
+		return fmt.Errorf("node: saving the profile: %w", err)
 	}
 	unpublished := &RenameUnpublishedError{Name: name}
 	for tid, st := range r.spaces {

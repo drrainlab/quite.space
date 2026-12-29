@@ -800,6 +800,7 @@ func (s *Space) AcceptIntoSpace(self *Participant, device id.DeviceID, xpub [32]
 	if _, err := self.Emit(s, schemas.MemberAdded, payload, self.DefaultAuthorship(), at); err != nil {
 		return 0, epochKey, nil, err
 	}
+	self.ShareCurrentAvatar(s)
 	return epochN, epochKey, append([]byte(nil), s.ManifestFrame...), nil
 }
 

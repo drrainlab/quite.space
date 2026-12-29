@@ -193,8 +193,13 @@ type State struct {
 	keeps       map[id.EventID]*keepRec
 	keepPending []id.EventID
 	// Controller is the space controller from the manifest — static space
-	// metadata (never event-derived), used only to authorize keep moderation.
+	// metadata (never event-derived), used for owner-only actions.
 	Controller *id.PrincipalID
+
+	// Keep the clock and ID even for a reset, so a late photo cannot undo it.
+	spaceAvatar      []byte
+	spaceAvatarClock uint64
+	spaceAvatarID    id.EventID
 
 	// Authorized is the curated-space publish filter (PA-0): nil means no
 	// policy (everything materializes). When set, events from principals
@@ -288,6 +293,11 @@ func (s *State) installEntry(eid id.EventID, env *signal.Envelope, kind EntryKin
 	s.resolveKeepTarget(eid)
 }
 
+// SpaceAvatar returns the current immutable thumbnail, or nil for the default.
+func (s *State) SpaceAvatar() []byte {
+	return s.spaceAvatar
+}
+
 // Apply folds one applied event into the state.
 func (s *State) Apply(env *signal.Envelope, eid id.EventID) {
 	// Curated-space publish policy (PA-0, defense in depth): the primary
@@ -297,6 +307,21 @@ func (s *State) Apply(env *signal.Envelope, eid id.EventID) {
 		return
 	}
 	switch env.Schema {
+	case schemas.SpaceAvatar:
+		if s.Controller == nil || *s.Controller != env.Principal || env.ProducedBy != signal.AuthorshipHuman {
+			s.Unsupported["space:unauthorized_avatar"]++
+			return
+		}
+		if !later(env.LogicalClock, eid, s.spaceAvatarClock, s.spaceAvatarID) {
+			return
+		}
+		photo, err := schemas.DecodeSpaceAvatar(env.Payload)
+		if err != nil {
+			s.Unsupported["malformed:"+env.Schema]++
+			return
+		}
+		s.spaceAvatar = append([]byte(nil), photo...)
+		s.spaceAvatarClock, s.spaceAvatarID = env.LogicalClock, eid
 	case schemas.MessageText:
 		m, err := schemas.DecodeTextMessage(env.Payload)
 		if err != nil {

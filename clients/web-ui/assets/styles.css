@@ -3,13 +3,14 @@
        data-preset = quiet-glass | daylight | minimal-mono | comfort → style pack
      Colours flow through semantic tokens; the preset packs adjust glass blur,
      chroma, radius, shadow and type scale on top of the theme palette. */
-  @font-face {
-  font-family: "Quiet Signal"; font-style: normal; font-weight: 400; font-display: swap;
-  src: url("fonts/QuietSignal-Regular.ttf") format("truetype");
+@font-face {
+  font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("fonts/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
 }
 @font-face {
-  font-family: "Quiet Signal"; font-style: normal; font-weight: 700; font-display: swap;
-  src: url("fonts/QuietSignal-Bold.ttf") format("truetype");
+  font-family: "IBM Plex Mono"; font-style: normal; font-weight: 500; font-display: swap;
+  src: url("fonts/ibm-plex-mono-cyrillic-500-normal.woff2") format("woff2");
+  unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 :root {
     /* canvas + content (dark base) */
@@ -59,13 +60,8 @@
     --font-scale: 1;
     --tap: 34px;
     --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif;
-    --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
-    /* THE VOICE — Quiet Signal, the project's own wide monoline grotesque
-       (tools/typeface, Latin + Cyrillic, built from skeletons). It speaks
-       where the app NAMES things: the header actions, a space's name, a
-       panel's title. Never the body: a display face at 14px is a poster,
-       not a paragraph, and the reading face stays what it is. */
-    --font-display: "Quiet Signal", var(--font-sans);
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --font-display: var(--font-mono);
     /* THE READING FACE — a post is the one place in this app that is READ
        rather than operated, so it is the one place that gets a serif. That
        is also what makes an article look like an article next to chrome
@@ -3719,7 +3715,7 @@ button:hover > .act-mark, button:focus-visible > .act-mark { opacity: 1; }
   /* Occasional and owner-only: they move to the space panel, where somebody
      goes to look at the space rather than to read it. Drawn there by
      refreshSpace — see the note beside .space-acts. */
-  #inviteBtn, #customizeBtn, #resPalBtn { display: none !important; }
+  #inviteBtn, #spaceAvatarBtn, #customizeBtn, #resPalBtn { display: none !important; }
 
 }
 
@@ -5052,7 +5048,30 @@ dialog .me-row::after {
 .me-row-t { font-weight: 600; font-size: calc(14px * var(--font-scale)); }
 .me-row-s { font-size: var(--text-meta); }
 .me-rows > div:not(.me-row) { padding: 4px 16px 14px; }
-#meGlyph svg { width: 64px; height: 64px; }
+
+#convTitle, .pane-title, dialog > h3, .space .t, .msg .who .who-name, #meName {
+  font-family: var(--font-display); font-weight: 500; letter-spacing: -.025em;
+}
+.profile-avatar { border-radius: 50%; display: block; object-fit: cover; }
+.msg-av .profile-avatar, .conv-icon .profile-avatar, .space-av .profile-avatar,
+.space-av .glyph:has(.profile-avatar) { width: 100%; height: 100%; }
+#dlgSpaceAvatar { width: min(390px, calc(100vw - 28px)); box-sizing: border-box; }
+#spaceAvatarPreview {
+  display: grid; place-items: center; margin: 20px auto 10px;
+  width: 96px; height: 96px; border-radius: 50%; background: var(--surface-raised);
+  box-shadow: 0 0 0 1px var(--line);
+}
+#spaceAvatarName { text-align: center; overflow-wrap: anywhere; font: 500 16px var(--font-display); margin: 0; }
+#dlgSpaceAvatar .avatar-editor { margin-bottom: 0; }
+#dlgSpaceAvatar .hint { margin: 10px auto 20px; }
+#spaceAvatarClose { display: block; margin: 10px auto 0; }
+#meGlyph { display: flex; justify-content: center; }
+.avatar-editor { text-align: center; margin: 0 0 14px; }
+.avatar-editor button { min-height: 32px; padding: 5px 12px; font-size: 13px; }
+.avatar-editor .hint { max-width: 36ch; margin: 8px auto; }
+.avatar-editor [hidden] { display: none; }
+.avatar-editor [role="alert"] { color: var(--warn); font-size: 13px; }
+
 #meDeviceName { font-family: var(--font-mono); letter-spacing: .04em; }
 @media (prefers-reduced-transparency: reduce) {
   dialog { background: var(--panel); backdrop-filter: none; -webkit-backdrop-filter: none; }

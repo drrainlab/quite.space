@@ -8,6 +8,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"image/jpeg"
 
 	"github.com/drrainlab/quiet_places/protocol/capability"
 	"github.com/drrainlab/quiet_places/protocol/codec"
@@ -121,12 +122,15 @@ const (
 	keyRevision        = 18
 	keyPrevious        = 19
 	keySignature       = 20
+	keyAvatarJPEG      = 21
 )
 
 // MaxLabels and MaxSchemas bound manifest size for low-bandwidth announce.
 const (
-	MaxLabels  = 32
-	MaxSchemas = 64
+	MaxAvatarBytes = 4096
+	MaxAvatarSide  = 96
+	MaxLabels      = 32
+	MaxSchemas     = 64
 )
 
 // maxTextItems is what the DECODER will allocate for one text list, before
@@ -158,6 +162,7 @@ type Manifest struct {
 	Revision        uint64
 	Previous        *id.Hash // hash of the previous manifest frame
 	Signature       []byte   // 64 bytes, by the terminal key
+	AvatarJPEG      []byte   // optional square thumbnail for human terminals
 }
 
 func appendTextArray(buf []byte, key uint64, items []string) []byte {
@@ -226,6 +231,9 @@ func (m *Manifest) encodeBody(withSignature bool) ([]byte, error) {
 	if m.EncryptedOutput {
 		n++
 	}
+	if len(m.AvatarJPEG) != 0 {
+		n++
+	}
 	n++ // revision
 	if m.Previous != nil {
 		n++
@@ -292,7 +300,27 @@ func (m *Manifest) encodeBody(withSignature bool) ([]byte, error) {
 		buf = codec.AppendUint(buf, keySignature)
 		buf = codec.AppendBytes(buf, m.Signature)
 	}
+	if len(m.AvatarJPEG) != 0 {
+		buf = codec.AppendUint(buf, keyAvatarJPEG)
+		buf = codec.AppendBytes(buf, m.AvatarJPEG)
+	}
 	return buf, nil
+}
+
+// ValidateAvatarJPEG bounds both profile and space thumbnails.
+func ValidateAvatarJPEG(photo []byte) error {
+	if len(photo) > MaxAvatarBytes {
+		return fmt.Errorf("avatar exceeds %d bytes", MaxAvatarBytes)
+	}
+	// Check dimensions before allocating pixels, including on untrusted frames.
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(photo))
+	if err != nil || cfg.Width != cfg.Height || cfg.Width < 1 || cfg.Width > MaxAvatarSide {
+		return errors.New("manifest: expected a square JPEG up to 96px")
+	}
+	if _, err := jpeg.Decode(bytes.NewReader(photo)); err != nil {
+		return errors.New("manifest: damaged avatar")
+	}
+	return nil
 }
 
 // Validate enforces structural rules that hold for every manifest.
@@ -302,6 +330,14 @@ func (m *Manifest) Validate() error {
 	}
 	if (m.Revision == 1) != (m.Previous == nil) {
 		return errors.New("manifest: previous must be set iff revision > 1")
+	}
+	if len(m.AvatarJPEG) != 0 {
+		if m.Kind != KindHuman {
+			return errors.New("manifest: only human profiles carry photos")
+		}
+		if err := ValidateAvatarJPEG(m.AvatarJPEG); err != nil {
+			return err
+		}
 	}
 	if len(m.DeclaredLabels) > MaxLabels {
 		return fmt.Errorf("manifest: more than %d labels", MaxLabels)
@@ -483,6 +519,11 @@ func Decode(frame []byte) (*Manifest, error) {
 			}
 			m.Signature = b
 			seenSig = true
+		case keyAvatarJPEG:
+			m.AvatarJPEG, err = d.ReadBytes()
+			if err == nil && len(m.AvatarJPEG) == 0 {
+				return nil, errors.New("manifest: omit an empty avatar")
+			}
 		default:
 			err = d.SkipItem()
 		}

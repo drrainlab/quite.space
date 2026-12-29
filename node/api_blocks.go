@@ -942,13 +942,18 @@ func clipMoment(s string) string {
 	return string(r[:momentClip-1]) + "…"
 }
 
-// peopleHereLocked counts the distinct principals with a member card in
-// the space, this person included even before their own card lands.
-// Caller holds r.mu.
-func peopleHereLocked(st *spaceState, me id.PrincipalID) int {
+// Use the same ID-ordered cards as /members. For a person with multiple
+// terminals, the first declared photo wins, even if another device has none.
+func (resp *spaceResp) projectPeople(cards []terminals.MemberCard, me id.PrincipalID) {
 	seen := map[id.PrincipalID]bool{me: true}
-	for _, c := range st.space.MemberCards(0) {
+	for _, c := range cards {
 		seen[c.Principal] = true
+		if resp.Dyad && !resp.AI && c.Kind == "human" && c.Principal != me && c.Principal != (id.PrincipalID{}) {
+			resp.PeerPrincipal = c.Principal.Hex()
+			if len(resp.PeerAvatar) == 0 {
+				resp.PeerAvatar = c.AvatarJPEG
+			}
+		}
 	}
-	return len(seen)
+	resp.People = len(seen)
 }

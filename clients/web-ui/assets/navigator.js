@@ -258,7 +258,7 @@ const NAV = (() => {
     const sig = [name, sp.events, sp.undecryptable || 0, sp.owned ? 1 : 0,
       sp.frozen ? 1 : 0, sp.id === currentId ? 1 : 0, fresh ? 1 : 0,
       picked ? 1 : 0, closed ? 1 : 0, v.select ? 1 : 0, LOCALE,
-      sp.character?.central || '', sp.character?.icon || '',
+      sp.character?.central || '', sp.character?.icon || '', sp.avatar || '', sp.peer_principal || '', sp.peer_avatar || '',
       last ? (last.kind + '|' + (last.text || '') + '|' + (last.author || '') + '|' + (last.at || 0)) : '',
       // The clock line changes at midnight without any moment changing.
       new Date().toDateString()].join('');

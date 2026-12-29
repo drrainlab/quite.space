@@ -635,6 +635,7 @@ func (a *APIServer) publicationJSON(tid id.TerminalID, docID [16]byte) (map[stri
 				"comment_id":  hex.EncodeToString(c.CommentID[:]),
 				"text":        c.Text,
 				"author":      c.Author.String(),
+				"author_full": c.Author.Hex(),
 				"author_name": names[c.Author],
 				"mine":        c.Author == me,
 				"clock":       c.Clock,

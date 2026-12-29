@@ -3,7 +3,7 @@
 // 24px; generated locally as SVG; a glyph is NEVER proof of identity —
 // it is a memory aid, like a face.
 //
-// Types: human (soft open form), device (precise geometry), space (a small
+// Types: human (mirrored pixel mark), device (precise geometry), space (a small
 // composition), pass (an open orbit / broken seal), bot (crisp hexagon +
 // pulse dot), iot (sensor square + emanation rings). Forms are STATIC by
 // default — motion is quiet-by-default and event-triggered in the shell
@@ -98,29 +98,35 @@ function glyphSVG(id, type = 'human', size = 24) {
       fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" opacity="0.9"/>`;
     inner += `<circle cx="${x1.toFixed(1)}" cy="${y1.toFixed(1)}" r="2.4" fill="${col}"/>`;
   } else {
-    // human: a soft open form — an off-centre blob outline with an orbit dot
-    const pts = [];
-    const lobes = 5 + Math.floor(rnd() * 3);
-    for (let i = 0; i < lobes; i++) {
-      const a = (i / lobes) * Math.PI * 2;
-      const rr = 11 + rnd() * 7;
-      pts.push([c + Math.cos(a) * rr, c + Math.sin(a) * rr]);
+    // A mirrored five-by-five identicon on a dark, tinted disc.
+    // The full principal ID seeds both colour and silhouette.
+    const hue = Math.floor(rnd() * 360);
+    const ink = `hsl(${hue}, 70%, 74%)`;
+    const accent = `hsl(${(hue + 48) % 360}, 82%, 83%)`;
+    inner = `<circle cx="24" cy="24" r="24" fill="hsl(${hue}, 35%, 19%)"/>`;
+    for (let y = 0; y < 5; y++) {
+      const row = 1 + Math.floor(rnd() * 7);
+      for (let x = 0; x < 5; x++) {
+        if (!(row & (1 << Math.min(x, 4 - x)))) continue;
+        const fill = y === 1 || (x === 2 && y === 2) ? accent : ink;
+        inner += `<rect x="${9 + x * 6}" y="${9 + y * 6}" width="6" height="6" fill="${fill}"/>`;
+      }
     }
-    let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
-    for (let i = 1; i <= pts.length; i++) {
-      const p = pts[i % pts.length], prev = pts[(i - 1) % pts.length];
-      const mx = (prev[0] + p[0]) / 2, my = (prev[1] + p[1]) / 2;
-      d += ` Q${prev[0].toFixed(1)} ${prev[1].toFixed(1)} ${mx.toFixed(1)} ${my.toFixed(1)}`;
-    }
-    d += 'Z';
-    inner += `<path d="${d}" fill="${col}" opacity="0.16"/>`;
-    inner += `<path d="${d}" fill="none" stroke="${col}" stroke-width="1.6" opacity="0.85"/>`;
   }
 
-  const svg = `<svg viewBox="0 0 ${V} ${V}" width="${size}" height="${size}" ` +
+  const avatarClass = type === 'human' ? 'class="profile-avatar" ' : '';
+  const svg = `<svg ${avatarClass}viewBox="0 0 ${V} ${V}" width="${size}" height="${size}" ` +
     `xmlns="http://www.w3.org/2000/svg" role="img" aria-hidden="true">${inner}</svg>`;
   _glyphCache.set(key, svg);
   return svg;
+}
+
+// Only a bounded, base64-encoded JPEG from the local API can become an image.
+function profileAvatar(id, jpeg, size) {
+  if (!jpeg || jpeg.length > 5464 || !/^[A-Za-z0-9+/]+={0,2}$/.test(jpeg)) {
+    return glyphSVG(id, 'human', size);
+  }
+  return `<img class="profile-avatar" width="${size}" height="${size}" alt="" src="data:image/jpeg;base64,${jpeg}">`;
 }
 
 // verificationPhrase(id, words) — a short human-comparable phrase derived

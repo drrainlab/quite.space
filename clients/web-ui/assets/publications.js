@@ -431,7 +431,8 @@ function renderCommentList(container, comments) {
     row.className = 'pub-comment' + (c.mine ? ' mine' : '');
     const av = document.createElement('span');
     av.className = 'pub-comment-av glyph g18';
-    if (typeof glyphSVG === 'function') av.innerHTML = glyphSVG(c.author || 'x', 'human', 18);
+    av.dataset.avatarId = c.author_full || c.author;
+    av.innerHTML = memberAvatar(av.dataset.avatarId, 18);
     row.appendChild(av);
     const body = document.createElement('div');
     body.className = 'pub-comment-body';

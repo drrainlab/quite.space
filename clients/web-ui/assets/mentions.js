@@ -85,7 +85,7 @@ function mentionsOpenPicker(hits, inp) {
   hits.forEach((m, i) => {
     const row = document.createElement('div');
     row.className = 'mention-row' + (i === MENTION.active ? ' sel' : '');
-    row.innerHTML = `<span class="glyph g18">${glyphSVG(m.principal, 'human', 18)}</span>` +
+    row.innerHTML = `<span class="glyph g18">${memberAvatar(m.principal, 18)}</span>` +
       `<span class="mention-name"></span>`;
     row.querySelector('.mention-name').textContent = m.name;
     row.onmousedown = (e) => { e.preventDefault(); mentionsPick(m, inp); };
