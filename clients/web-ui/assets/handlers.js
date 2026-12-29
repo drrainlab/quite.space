@@ -328,6 +328,9 @@ const UI_HANDLERS = [
   /* 280 click    */ (event, el) => { setRequireCode(false); },
   /* 281 click    */ (event, el) => { viewerStep(-1); },
   /* 282 click    */ (event, el) => { viewerStep(1); },
+  /* 283 click    */ (event, el) => { qlPlaySound(); },
+  /* 284 click    */ (event, el) => { hubIntent('space'); },
+  /* 285 click    */ (event, el) => { hubIntent('space-link'); },
 ];
 
 /** Attach every handler declared in the markup.

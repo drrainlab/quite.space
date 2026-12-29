@@ -102,10 +102,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleShortVersionString</key>    <string>$VERSION</string>
   <key>CFBundleVersion</key>               <string>$VERSION</string>
   <key>CFBundleIconFile</key>        <string>quite-space</string>
+  <key>CFBundleURLTypes</key>
+  <array><dict>
+    <key>CFBundleURLName</key><string>space.quite.invite</string>
+    <key>CFBundleURLSchemes</key><array><string>quiet</string></array>
+  </dict></array>
   <key>LSMinimumSystemVersion</key>  <string>13.3</string>
   <key>NSHighResolutionCapable</key> <true/>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Quite Space records voice messages only while you hold the record button, and they never leave the people you send them to.</string>
+  <string>Quite Space uses the microphone for voice messages and when you choose to listen for a nearby pairing code or invitation.</string>
 </dict>
 </plist>
 PLIST

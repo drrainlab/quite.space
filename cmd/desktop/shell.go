@@ -46,6 +46,7 @@ type Shell struct {
 	ui      fs.FS
 	token   string
 	gate    *lockgate.Gate
+	invites node.InviteInbox
 
 	handler atomic.Pointer[http.Handler]
 
@@ -132,6 +133,7 @@ func (s *Shell) open(c lockgate.Credentials) error {
 		return err
 	}
 	api.SetToken(s.token)
+	api.InviteInbox = &s.invites
 
 	s.mu.Lock()
 	s.rt = rt

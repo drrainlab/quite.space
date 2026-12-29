@@ -673,13 +673,13 @@
     <p class="hint" id="joinPaste" data-i18n="ui.join.paste" hidden>Paste the pass link someone shared with you:</p>
     <textarea id="joinPass" rows="3" placeholder="paste pass link" data-i18n-ph="ui.join.passPh" hidden></textarea>
     <div class="row"><button data-on-click="99" id="joinEnterBtn" data-i18n="ui.join.requestEntry">Request entry</button>
-    <button id="apListenBtn" data-on-click="100">listen for a pass</button>
     <button data-on-click="101" data-i18n="ui.join.cancelPass">cancel</button></div>
+    </div>
+    <button class="btn-plain" id="apListenBtn" data-on-click="100" data-i18n="ui.join.listen">Listen for an invitation</button>
     <div id="apRecv" class="ap-panel" style="display:none">
       <div class="ap-meter"><div class="ap-meter-fill" id="apLevel"></div></div>
       <p class="hint" id="apRecvMsg">Listening… ask them to play the pass.</p>
       <div class="ap-blocks" id="apBlocks"></div>
-    </div>
     </div>
   </div>
   <div id="joinWaiting" style="display:none;text-align:center">
@@ -712,6 +712,10 @@
       <span class="hub-intent-t" data-i18n="hub.intent.new">A new conversation</span>
       <span class="hub-intent-s" data-i18n="hub.intent.new.sub">five words or a link that open a new place</span>
     </button>
+  </div>
+  <div class="segmented hub-carriers" id="spaceInviteKind" hidden>
+    <button type="button" data-on-click="284" data-i18n="hub.pass">Space Pass</button>
+    <button type="button" data-on-click="285" data-i18n="hub.link">Quick link</button>
   </div>
   <div id="hubSpace" hidden>
     <!-- The carriers of a minted pass, one at a time. Static markup so
@@ -772,15 +776,14 @@
   <div id="hubNew" hidden>
 <div class="ql-block">
     
-    <p class="hint" data-i18n="ui.me.ql.hint1">Five words someone can read out loud.
-      <b data-i18n="ui.me.ql.hint2">They open a new place</b><span data-i18n="ui.me.ql.hint3"> — never a room you already have; for those,
-      use invite from inside it.</span></p>
+    <p id="qlTarget"></p>
+    <p class="hint" data-i18n="hub.link.note">The encrypted invitation waits on a relay for 10 minutes. Share the link privately.</p>
     
     <div class="segmented" id="qlKind">
-      <button data-v="just-us" class="sel" data-on-click="205" data-i18n="ui.me.ql.justus">Just us</button>
+      <button data-v="just-us" class="sel" data-on-click="205" data-i18n="ui.me.ql.justus">One device</button>
       <button data-v="a-few" data-on-click="206" data-i18n="ui.me.ql.afew">A few people</button>
     </div>
-    <p class="hint" id="qlKindNote">One device can enter, then the link closes.</p>
+    <p class="hint" id="qlKindNote"></p>
     <div class="list" id="qlGroupOpts" hidden>
       <div class="list-row">
         <span class="lr-label" data-i18n="ui.me.ql.howmany">How many</span>
@@ -792,7 +795,7 @@
         </select>
       </div>
       <div class="list-row">
-        <span class="lr-label" data-i18n="ui.me.ql.howlong">How long the words last</span>
+        <span class="lr-label" data-i18n="ui.me.ql.howlong">Pass valid for</span>
         <select id="qlTtl">
           <option value="1" data-i18n="ui.me.ql.ttl1">1 hour</option>
           <option value="24" selected data-i18n="ui.me.ql.ttl24">24 hours</option>
@@ -812,9 +815,15 @@
       <button data-on-click="209" data-i18n="ui.me.ql.mint" id="qlMintBtn">Make a quick link</button>
     </div>
     <div id="qlOut" style="display:none">
+      <p id="qlDestination"></p>
       <p class="ql-phrase" id="qlPhrase"></p>
       <p class="out" id="qlLink"></p>
-      <div class="row"><button data-on-click="210" data-i18n="ui.me.ql.copy">Copy link</button></div>
+      <div class="row">
+        <button data-on-click="210" data-i18n="ui.me.ql.copy">Copy link</button>
+        <button id="qlPlay" data-on-click="283" data-i18n="ui.dev.play">Play as sound</button>
+      </div>
+      <p class="hint" id="qlFeedback" role="status"></p>
+      <p class="hint" data-i18n="ui.me.ql.sound">Anyone who hears the tone can use this invitation.</p>
       <p class="hint" id="qlNote"></p>
       <p class="hint" id="qlExpiry"></p>
     </div>
@@ -898,18 +907,21 @@
       <div id="devList" class="list"></div>
     </div>
     <div class="settings-sec">
-      <div class="row"><button class="btn-tinted" data-on-click="231" data-i18n="ui.dev.pair">Pair a new device</button></div>
+      <div class="row"><button id="pairBegin" class="btn-tinted" data-on-click="231" data-i18n="ui.dev.pair">Pair a new device</button></div>
       <div id="pairPanel" style="display:none">
+        <div id="pairSend" hidden>
         <p class="hint" data-i18n="ui.dev.offerHint">Give this code to the new device — paste it there, or play it as sound in the room. It lives for sixty seconds.</p>
         <textarea id="pairOffer" readonly rows="3" style="width:100%"></textarea>
         <div class="row">
           <button class="btn-plain" data-on-click="232" data-i18n="ui.dev.copy">Copy</button>
-          <button class="btn-plain" data-on-click="233" data-i18n="ui.dev.play">Play as sound</button>
-          <button class="btn-plain" data-on-click="235" data-i18n="ui.dev.cancel">Cancel</button>
+          <button class="btn-plain" id="pairPlay" data-on-click="233" data-i18n="ui.dev.play">Play as sound</button>
         </div>
-        <p class="hint" id="pairStage"></p>
+        </div>
+        <p class="hint" id="pairStage" role="status"></p>
+        <canvas id="pairSky" hidden aria-hidden="true" style="width:min(100%,320px);height:auto;margin:0 auto"></canvas>
         <p id="pairDigits" style="font-size:2em;letter-spacing:.3em;text-align:center"></p>
         <div class="row"><button class="btn-filled" id="pairApprove" style="display:none" data-on-click="234" data-i18n="ui.dev.approve">The digits match — approve</button></div>
+        <button class="btn-plain" data-on-click="235" data-i18n="ui.dev.cancel">Cancel</button>
       </div>
     </div>
     <div class="settings-sec">
@@ -1754,6 +1766,8 @@
 <script src="quicklink.js"></script>
 <script src="starfield.js"></script>
 <script src="audiopass.js"></script>
+<script src="pair-spectrum.js"></script>
+<script src="pair-sky.js"></script>
 <script src="gateway.js"></script>
 <script src="radiomeet.js"></script>
 <script src="navigator.js"></script>

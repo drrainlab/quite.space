@@ -3112,8 +3112,12 @@ button:hover > .act-mark, button:focus-visible > .act-mark { opacity: 1; }
 .ql-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 /* Naming the place and making it are one act, so they are one row: the
    field takes the space, the button stays its own size. */
-.ql-make { flex-wrap: nowrap; align-items: center; }
-.ql-make input { flex: 1; min-width: 0; margin: 0; }
+.ql-make { flex-wrap: wrap; align-items: center; }
+.ql-make input { flex: 1 1 11rem; min-width: 0; margin: 0; }
+#qlTarget, #qlDestination, #qlLink { overflow-wrap: anywhere; }
+#qlDestination, #qlKindNote { margin-block: 8px; }
+#qlOut { margin-top: 12px; }
+#qlKind, .ql-make { margin-top: 8px; }
 .ql-make button { flex: none; }
 .ql-phrase {
   font-size: 19px; letter-spacing: .04em; text-align: center;

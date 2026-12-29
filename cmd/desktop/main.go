@@ -121,20 +121,22 @@ func main() {
 	trayIcon, _ := brand.ReadFile("assets/tray-template.png")
 
 	err = wailsx.Run(wailsx.Options{
-		Name:        "Quite Space",
-		Description: "A quiet place for the people you choose",
-		Title:       "Quite Space",
-		Width:       1240,
-		Height:      840,
-		URL:         shell.StartURL(),
-		Handler:     handler,
-		Icon:        icon,
-		TrayIcon:    trayIcon,
-		ShowLabel:   "Show Quite Space",
-		QuitLabel:   "Quit",
-		DevTools:    debug,
-		OnAttend:    shell.SetForeground,
-		OnQuit:      shell.Shutdown,
+		Name:           "Quite Space",
+		Description:    "A quiet place for the people you choose",
+		Title:          "Quite Space",
+		Width:          1240,
+		Height:         840,
+		URL:            shell.StartURL(),
+		Handler:        handler,
+		Icon:           icon,
+		TrayIcon:       trayIcon,
+		ShowLabel:      "Show Quite Space",
+		QuitLabel:      "Quit",
+		DevTools:       debug,
+		OnAttend:       shell.SetForeground,
+		OnURL:          shell.invites.Put,
+		DefaultProfile: dataDir == node.DefaultDataDir(),
+		OnQuit:         shell.Shutdown,
 	})
 	// Belt and braces: OnQuit already ran, and Shutdown is a sync.Once, so
 	// this costs nothing and covers a run loop that returns an error before

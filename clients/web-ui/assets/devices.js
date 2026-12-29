@@ -5,6 +5,28 @@
 // lock screen, before a runtime exists.
 
 let pairPollTimer = null;
+let pairSound = null;
+let pairPlayed = false;
+let pairGeneration = 0;
+
+function stopPairSound() {
+  pairSound?.stop();
+  pairSound = null;
+  document.getElementById('pairPlay').textContent = t('ui.dev.play');
+}
+
+function resetPairUI() {
+  pairGeneration++;
+  pairPlayed = false;
+  clearTimeout(pairPollTimer);
+  pairPollTimer = null;
+  stopPairSound();
+  document.getElementById('pairDigits').textContent = '';
+  showPairSky(document.getElementById('pairSky'), '');
+  document.getElementById('pairApprove').style.display = 'none';
+  document.getElementById('pairOffer').value = '';
+  document.getElementById('pairSend').hidden = true;
+}
 
 async function loadDevices() {
   const box = document.getElementById('devList');
@@ -85,15 +107,23 @@ function offerToUrlB64(std) {
 }
 
 async function beginPairingUI() {
+  const btn = document.getElementById('pairBegin');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  resetPairUI();
+  const generation = pairGeneration;
+  document.getElementById('pairPanel').style.display = '';
+  setPairStage('…');
   try {
     const { offer } = await api('/api/pairing', { method: 'POST' });
-    const panel = document.getElementById('pairPanel');
+    if (generation !== pairGeneration) return;
     const out = /** @type {HTMLTextAreaElement} */ (document.getElementById('pairOffer'));
-    if (panel) panel.style.display = '';
+    document.getElementById('pairSend').hidden = false;
     if (out) out.value = offerToUrlB64(offer);
     setPairStage('Waiting for the other device… paste the code there, or play it as sound.');
     armPairPoll();
   } catch (e) { setPairStage('Could not start: ' + String(e.message || e)); }
+  finally { btn.disabled = false; }
 }
 
 function setPairStage(text) {
@@ -102,43 +132,70 @@ function setPairStage(text) {
 }
 
 function armPairPoll() {
-  if (pairPollTimer) clearInterval(pairPollTimer);
-  pairPollTimer = setInterval(async () => {
+  const generation = pairGeneration;
+  async function poll() {
     try {
       const st = await api('/api/pairing');
+      if (generation !== pairGeneration) return;
       const digitsEl = document.getElementById('pairDigits');
       const approveBtn = document.getElementById('pairApprove');
+      if (st.stage !== 'listening') {
+        stopPairSound();
+        document.getElementById('pairSend').hidden = true;
+        document.getElementById('pairOffer').value = '';
+      }
       if (st.stage === 'digits') {
+        showPairSky(document.getElementById('pairSky'), st.digits);
         if (digitsEl) digitsEl.textContent = st.digits;
-        if (approveBtn) approveBtn.style.display = '';
         setPairStage('Compare the six digits on BOTH screens. Approve only if they match.');
+        if (approveBtn && approveBtn.style.display === 'none') {
+          approveBtn.style.display = '';
+          approveBtn.scrollIntoView({ block: 'nearest' });
+        }
+      } else if (st.stage === 'approving') {
+        if (digitsEl) digitsEl.textContent = st.digits;
+        showPairSky(document.getElementById('pairSky'), st.digits);
+        approveBtn.style.display = 'none';
+        setPairStage('Waiting for confirmation on your other device…');
       } else if (st.stage === 'done') {
-        clearInterval(pairPollTimer); pairPollTimer = null;
+        resetPairUI();
         setPairStage('Paired. The new device is opening as you.');
-        if (digitsEl) digitsEl.textContent = '';
-        if (approveBtn) approveBtn.style.display = 'none';
         loadDevices();
-      } else if (st.stage === 'failed') {
-        clearInterval(pairPollTimer); pairPollTimer = null;
-        setPairStage('Failed: ' + (st.error || 'unknown'));
+      } else if (st.stage === 'failed' || st.stage === 'idle') {
+        resetPairUI();
+        setPairStage(st.error || 'Pairing stopped. Make a new code.');
       }
     } catch { /* transient; keep polling */ }
-  }, 500);
+    if (generation === pairGeneration) pairPollTimer = setTimeout(poll, 500);
+  }
+  pairPollTimer = setTimeout(poll, 500);
 }
 
-function copyPairOffer() {
+async function copyPairOffer() {
   const out = /** @type {HTMLTextAreaElement} */ (document.getElementById('pairOffer'));
   if (!out || !out.value) return;
-  navigator.clipboard?.writeText(out.value);
-  setPairStage('Copied. Paste it on the new device’s first screen.');
+  const copied = await copyText(out.value);
+  if (!copied) out.select();
+  setPairStage(copied ? 'Copied. Paste it on the new device’s first screen.' : 'Select and copy the code manually.');
 }
 
 function playPairOffer() {
   const out = /** @type {HTMLTextAreaElement} */ (document.getElementById('pairOffer'));
   if (!out || !out.value) return;
-  // The same carrier the passes sing over; looping IS the error correction.
-  // @ts-ignore
-  window.apPlay(out.value, (n) => setPairStage('Playing the offer… loop ' + n));
+  if (pairSound) {
+    stopPairSound();
+    setPairStage('Stopped. You can play the code again.');
+    return;
+  }
+  try {
+    pairSound = window.apPlay(out.value, () => {
+      pairPlayed = true;
+      stopPairSound();
+      setPairStage('Code played. Continue on the other device or play it again.');
+    }, true, { replay: pairPlayed });
+    document.getElementById('pairPlay').textContent = t('ui.dev.stop');
+    setPairStage('Playing · ' + pairSound.seconds.toFixed(1) + ' s');
+  } catch { setPairStage('Sound unavailable. Copy the code instead.'); }
 }
 
 async function approvePairingUI() {
@@ -151,16 +208,19 @@ async function approvePairingUI() {
 // page — two requests a second, forever, for a screen nobody could see.
 // (gateway.js and radiomeet.js already did exactly this; devices.js did not.)
 if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && pairSound) stopPairSound();
+  });
   document.addEventListener('DOMContentLoaded', () => {
     const dlg = document.getElementById('dlgSettings');
     if (dlg) dlg.addEventListener('close', () => {
-      if (pairPollTimer) { clearInterval(pairPollTimer); pairPollTimer = null; }
+      if (pairPollTimer || pairSound) cancelPairingUI();
     });
   });
 }
 
 async function cancelPairingUI() {
-  if (pairPollTimer) { clearInterval(pairPollTimer); pairPollTimer = null; }
+  resetPairUI();
   try { await api('/api/pairing', { method: 'DELETE' }); } catch { /* gone is gone */ }
   const panel = document.getElementById('pairPanel');
   if (panel) panel.style.display = 'none';

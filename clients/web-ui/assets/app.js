@@ -723,7 +723,7 @@ async function copyText(text) {
   const ta = document.createElement('textarea');
   ta.value = text;
   ta.style.position = 'fixed'; ta.style.opacity = '0';
-  document.body.appendChild(ta);
+  (document.querySelector('dialog[open]') || document.body).appendChild(ta);
   ta.focus(); ta.select();
   let ok = false;
   try { ok = document.execCommand('copy'); } catch (_) {}
@@ -3256,15 +3256,19 @@ function joinView(which) {
 }
 
 function resetJoin() {
+  apStopListening();
   if (joinPoll) { clearInterval(joinPoll); joinPoll = null; }
   joinedSpaceId = null;
+  document.getElementById('joinAny').value = '';
+  joinAnyInput();
   document.getElementById('joinPass').value = '';
   document.getElementById('joinOpenBtn').style.display = 'none';
   joinView('input');
-  setTimeout(() => document.getElementById('joinPass').focus(), 50);
+  setTimeout(() => document.getElementById('joinAny').focus(), 50);
 }
 
 async function requestEntry() {
+  apStopListening();
   const pass = document.getElementById('joinPass').value.trim();
   if (!pass) return;
   // Legacy device-id/xpub invites (base64 std) still work — they open at once.
@@ -3355,7 +3359,7 @@ let onboardInfo = null;
 async function checkOnboarding() {
   try {
     onboardInfo = await api('/api/onboarding');
-    if (onboardInfo.first_run && !dlgWelcome.open) {
+    if (onboardInfo.first_run && !dlgWelcome.open && !dlgJoin.open) {
       obStep('welcome');
       dlgWelcome.showModal();
     }
@@ -6354,7 +6358,8 @@ function checkPassDeepLink() {
   if (!m) return;
   history.replaceState(null, '', location.pathname + location.search);
   openJoinDialog();
-  document.getElementById('joinPass').value = decodeURIComponent(m[1]);
+  document.getElementById('joinAny').value = decodeURIComponent(m[1]);
+  joinAnyInput();
 }
 
 // EVERY MODAL NEEDS A WAY OUT THAT IS NOT A KEYBOARD.

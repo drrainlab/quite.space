@@ -19,10 +19,10 @@
 // The identity freight travels later, over the TLS session the humans
 // confirmed, and the root seed never travels at all (MD plan, decision 5).
 //
-// SOUND IS THE BUDGET. The carrier moves 24 payload bytes per 2.44-second
-// block (audiopass.js AP.PAYLOAD), so every byte here is ~0.1 s of tone in
-// somebody's room. The ordinary offer fits three blocks — the seven-second
-// loop the plan promises — and the hard ceiling is four; an address that
+// SOUND IS THE BUDGET. The carrier moves 24 payload bytes per block
+// (audiopass.js AP.PAYLOAD): 1.122 s in spectral mode, plus a shared
+// fade. Older single-tone senders take 1.22 or 2.44 seconds per block.
+// The ordinary offer fits three blocks and the hard ceiling is four; an address that
 // cannot fit is refused AT MINT, where it can still be fixed, not
 // discovered by a listener waiting on a block that never decodes.
 package pairing
@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 
 	"github.com/drrainlab/quiet_places/protocol/codec"
 )
@@ -47,7 +48,7 @@ const OfferVersion = 1
 const OfferTTLSeconds = 60
 
 // SoundBlockPayload mirrors audiopass.js AP.PAYLOAD — the sound carrier's
-// bytes per 2.44-second block. Named here so the size ceiling is derived
+// bytes per block. Named here so the size ceiling is derived
 // from the carrier rather than remembered about it.
 const SoundBlockPayload = 24
 
@@ -89,6 +90,17 @@ func NewOffer(rng io.Reader, addr string, nowUnix uint64) (*Offer, error) {
 
 // Expired reports whether the offer's window has closed.
 func (o *Offer) Expired(nowUnix uint64) bool { return nowUnix >= o.ExpiresAt }
+
+// CanAutoDial limits ambient audio to literal LAN addresses. A recording
+// must not trigger DNS, a connection to a public host, or localhost.
+func (o *Offer) CanAutoDial() bool {
+	addr, err := netip.ParseAddrPort(o.Addr)
+	if err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" {
+		return false
+	}
+	ip := addr.Addr().Unmap()
+	return ip.IsPrivate() || ip.IsLinkLocalUnicast()
+}
 
 // Encode serializes the offer (deterministic CBOR, ADR-003).
 func (o *Offer) Encode() []byte {

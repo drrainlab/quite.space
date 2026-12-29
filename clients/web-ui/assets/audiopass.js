@@ -9,8 +9,8 @@
 //
 // # Why there is no error-correcting code here
 //
-// The obvious design reaches for Reed-Solomon. This one does not. The host
-// LOOPS the payload forever in numbered, CRC-checked blocks, and the receiver
+// Full passes loop; short pairing codes and five-word links play once,
+// with manual replay. All use numbered, CRC-checked blocks. The receiver
 // keeps whichever blocks arrive intact until it holds the set. A cough, a
 // chair, a passing bus costs one block on one pass and it comes round again.
 // Robustness by repetition rather than by algebra: far less code, nothing to
@@ -39,6 +39,7 @@ const AP = {
   STEP_HZ: 150,
   TONES: 16,          // 4 bits per symbol
   SYMBOL_MS: 40,
+  FAST_MS: 20,        // short offers; still three bins between tones
   PREAMBLE: [15, 0, 15],  // extremes, so a partial match is unlikely to be noise
   PAYLOAD: 24,        // bytes of pass per block
   SAMPLE_RATE: 48000,
@@ -131,8 +132,8 @@ function apEncode(data) {
  * @param {Uint8Array} sym
  * @param {number} rate
  */
-function apRender(sym, rate) {
-  const n = Math.round(rate * AP.SYMBOL_MS / 1000);
+function apRender(sym, rate, ms = AP.SYMBOL_MS) {
+  const n = Math.round(rate * ms / 1000);
   const out = new Float32Array(sym.length * n);
   const fade = Math.round(n * 0.08);
   for (let s = 0; s < sym.length; s++) {
@@ -190,8 +191,8 @@ function apDetect(buf, off, len, rate) {
  * @param {Float32Array} buf @param {number} rate
  * @returns {Map<number, {total: number, data: Uint8Array}>}
  */
-function apDecode(buf, rate) {
-  const n = Math.round(rate * AP.SYMBOL_MS / 1000);
+function apDecode(buf, rate, ms = AP.SYMBOL_MS) {
+  const n = Math.round(rate * ms / 1000);
   const found = new Map();
   const hop = Math.max(1, Math.round(n / 4)); // quarter-symbol search grid
   const blockSyms = (3 + AP.PAYLOAD + 2) * 2;
@@ -225,7 +226,7 @@ function apDecode(buf, rate) {
     if (crc16(raw.subarray(0, bodyLen)) !== want) continue;
 
     const idx = raw[0], total = raw[1], len = raw[2];
-    if (len > AP.PAYLOAD) continue;
+    if (!len || len > AP.PAYLOAD || idx >= total || (idx + 1 < total && len !== AP.PAYLOAD)) continue;
     found.set(idx, { total, data: raw.subarray(3, 3 + len) });
     off = start + blockSyms * n - hop; // skip past what we just consumed
   }
@@ -297,10 +298,11 @@ function apToBase64Url(b) {
  * @param {string} passLink
  * @param {(loop: number) => void} [onLoop]
  */
-function apPlay(passLink, onLoop) {
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+function apPlay(passLink, onLoop, once = false, pairing = null) {
   const bytes = apFromBase64Url(passLink);
-  const pcm = apRender(apEncode(bytes), ctx.sampleRate);
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const pcm = pairing ? PairSpectrum.render(bytes, ctx.sampleRate, pairing.replay)
+    : apRender(apEncode(bytes), ctx.sampleRate, once ? AP.FAST_MS : AP.SYMBOL_MS);
   const buf = ctx.createBuffer(1, pcm.length, ctx.sampleRate);
   buf.copyToChannel(pcm, 0);
 
@@ -309,17 +311,25 @@ function apPlay(passLink, onLoop) {
   gain.connect(ctx.destination);
   const src = ctx.createBufferSource();
   src.buffer = buf;
-  src.loop = true;
+  src.loop = !once;
   src.connect(gain);
-  src.start();
-
+  if (ctx.state === 'suspended') void ctx.resume();
   let loops = 0;
   const period = pcm.length / ctx.sampleRate;
-  const timer = setInterval(() => { loops++; if (onLoop) onLoop(loops); }, period * 1000);
-  return {
-    seconds: period,
-    stop() { clearInterval(timer); try { src.stop(); } catch (_) {} ctx.close(); },
-  };
+  let stopped = false;
+  const timer = once ? null : setInterval(() => onLoop?.(++loops), period * 1000);
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    if (timer) clearInterval(timer);
+    src.onended = null;
+    try { src.stop(); } catch (_) {}
+    void ctx.close();
+  }
+  if (once) src.onended = () => { if (!stopped) { stop(); onLoop?.(1); } };
+  // Give the output time to wake up before the first single-shot preamble.
+  src.start(ctx.currentTime + (once ? 0.12 : 0));
+  return { seconds: period, stop };
 }
 
 /**
@@ -332,24 +342,28 @@ function apPlay(passLink, onLoop) {
  * outlives the window.
  * @param {(state: {have: number, total: number, pass: string|null, level: number}) => void} onState
  */
-async function apListen(onState) {
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      echoCancellation: false,   // all three would fight the tones: AGC pumps
-      noiseSuppression: false,   // the level, suppression treats a steady tone
-      autoGainControl: false,    // as noise, and AEC subtracts our own speaker
-    },
-  });
+async function apListen(onState, kind = 'join') {
+  // Resume during the tap, before the permission sheet consumes activation.
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  const src = ctx.createMediaStreamSource(stream);
-  const node = ctx.createScriptProcessor(4096, 1, 1);
+  let stream, src, node;
+  try {
+    if (ctx.state === 'suspended') await ctx.resume();
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+    src = ctx.createMediaStreamSource(stream);
+    node = ctx.createScriptProcessor(4096, 1, 1);
+  } catch (err) {
+    stream?.getTracks().forEach(t => t.stop());
+    void ctx.close();
+    throw err;
+  }
 
-  const windowSec = 8;
+  const windowSec = 3.2;
   const ring = new Float32Array(Math.round(ctx.sampleRate * windowSec));
   let filled = 0;
   let level = 0;
-  /** @type {Map<number, {total: number, data: Uint8Array}>} */
-  const blocks = new Map();
+  const collect = apCollector(kind);
   let done = false;
 
   node.onaudioprocess = (e) => {
@@ -375,25 +389,49 @@ async function apListen(onState) {
   mute.connect(ctx.destination);
 
   const tick = setInterval(() => {
-    if (done || filled < ring.length / 2) { onState({ have: blocks.size, total: 0, pass: null, level }); return; }
-    const found = apDecode(ring.subarray(0, filled), ctx.sampleRate);
-    for (const [k, v] of found) blocks.set(k, v);
-    const res = apAssemble(blocks);
-    if (res.done) {
-      done = true;
-      onState({ have: res.have, total: res.total, pass: apToBase64Url(res.bytes), level });
-    } else {
-      onState({ have: res.have, total: res.total, pass: null, level });
-    }
-  }, 1500);
+    if (done) return;
+    // Samples accumulate on the RIGHT edge, not at index zero.
+    const res = collect(ring.subarray(ring.length - filled), ctx.sampleRate);
+    done = !!res.pass;
+    onState({ ...res, level });
+  }, 400);
 
   return {
     stop() {
       clearInterval(tick);
+      node.onaudioprocess = null;
       try { node.disconnect(); src.disconnect(); } catch (_) {}
       stream.getTracks().forEach(t => t.stop());
       ctx.close();
     },
+  };
+}
+
+// Never combine two symbol rates. Old senders still use 40 ms for both
+// pairing and full passes. A new short invitation carries the five words.
+function apCollector(kind) {
+  const frames = [AP.FAST_MS, AP.SYMBOL_MS].map(ms => ({ ms, blocks: new Map() }));
+  if (kind === 'pair') frames.unshift({ ms: 0, blocks: new Map() });
+  return (samples, rate) => {
+    let progress = { have: 0, total: 0, pass: null };
+    for (const { ms, blocks } of frames) {
+      const heard = ms ? apDecode(samples, rate, ms) : PairSpectrum.decode(samples, rate);
+      for (const [k, part] of heard) {
+        if (kind === 'pair' && part.total > 4) continue;
+        const old = blocks.get(k)?.data;
+        if ((blocks.size && blocks.values().next().value.total !== part.total) ||
+            (old && (old.length !== part.data.length || old.some((v,i) => v !== part.data[i])))) blocks.clear();
+        blocks.set(k, part);
+      }
+      const { have, total, bytes } = apAssemble(blocks);
+      if (have > progress.have) progress = { have, total, pass: null };
+      if (!bytes) continue;
+      const offer = bytes.length >= 42 && bytes.length <= 96 &&
+        bytes[0] === 0x84 && bytes[1] === 1 && bytes[2] === 0x58 && bytes[3] === 32;
+      if (offer !== (kind === 'pair')) { blocks.clear(); continue; }
+      return { have, total, pass: apToBase64Url(bytes) };
+    }
+    return progress;
   };
 }
 
@@ -406,11 +444,40 @@ if (typeof window !== 'undefined') {
 
 let AP_TX = null;   // live transmitter
 let AP_RX = null;   // live receiver
+let apListenGeneration = 0;
+
+function apStopSend() {
+  if (!AP_TX) return;
+  AP_TX.stop();
+  AP_TX = null;
+  document.getElementById('qlPlay').textContent = t('ui.dev.play');
+  document.getElementById('apPlayBtn').textContent = 'play this pass as sound';
+  document.getElementById('apSendMsg').textContent = 'Anyone who hears the pass can use it until it expires.';
+}
+
+function apStopListening() {
+  apListenGeneration++;
+  AP_RX?.stop();
+  AP_RX = null;
+  document.getElementById('apListenBtn').textContent = t('ui.join.listen');
+  document.getElementById('apRecv').style.display = 'none';
+  document.getElementById('apBlocks').replaceChildren();
+}
+
+if (typeof document !== 'undefined') {
+  document.getElementById('dlgJoin')?.addEventListener('close', apStopListening);
+  document.getElementById('dlgPass')?.addEventListener('close', apStopSend);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    if (document.getElementById('dlgJoin')) apStopListening();
+    apStopSend();
+  });
+}
 
 function apTogglePlay() {
   const btn = document.getElementById('apPlayBtn');
   const msg = document.getElementById('apSendMsg');
-  if (AP_TX) { AP_TX.stop(); AP_TX = null; btn.textContent = 'play this pass as sound'; return; }
+  if (AP_TX) { apStopSend(); return; }
   const link = (typeof mintedPass !== 'undefined' && mintedPass && mintedPass.link) || '';
   if (!link) { alert('Create the pass first.'); return; }
   try {
@@ -428,17 +495,14 @@ async function apToggleListen() {
   const btn = document.getElementById('apListenBtn');
   const panel = document.getElementById('apRecv');
   const msg = document.getElementById('apRecvMsg');
-  if (AP_RX) {
-    AP_RX.stop(); AP_RX = null;
-    btn.textContent = 'listen for a pass';
-    panel.style.display = 'none';
-    return;
-  }
+  if (AP_RX) return apStopListening();
+  const generation = ++apListenGeneration;
+  btn.disabled = true;
   try {
     panel.style.display = '';
-    btn.textContent = 'stop listening';
-    msg.textContent = 'Listening… ask them to play the pass.';
-    AP_RX = await apListen((st) => {
+    btn.textContent = t('ui.join.stop');
+    msg.textContent = 'Allow microphone access first.';
+    const rx = await apListen((st) => {
       const lvl = document.getElementById('apLevel');
       if (lvl) lvl.style.width = Math.min(100, Math.round(st.level * 300)) + '%';
       const blocks = document.getElementById('apBlocks');
@@ -450,12 +514,11 @@ async function apToggleListen() {
         blocks.innerHTML = h;
       }
       if (st.pass) {
-        msg.textContent = 'Got the whole pass. Requesting entry…';
-        const ta = document.getElementById('joinPass');
-        if (ta) ta.value = st.pass;
-        AP_RX.stop(); AP_RX = null;
-        btn.textContent = 'listen for a pass';
-        if (typeof requestEntry === 'function') requestEntry();
+        apStopListening();
+        const words = new TextDecoder().decode(apFromBase64Url(st.pass));
+        document.getElementById('joinAny').value =
+          /^[a-z]{3,4}(?:\.[a-z]{3,4}){4}$/.test(words) ? words : st.pass;
+        joinAnyInput();
       } else if (st.total) {
         msg.textContent = `Hearing it · ${st.have} of ${st.total} parts. `
           + 'Missing parts arrive as it repeats — keep listening.';
@@ -465,12 +528,14 @@ async function apToggleListen() {
         msg.textContent = 'Listening… hearing sound, waiting for a pass.';
       }
     });
+    if (generation !== apListenGeneration) return rx.stop();
+    AP_RX = rx;
+    msg.textContent = 'Listening… ask them to play the invitation.';
+    setTimeout(() => { if (AP_RX === rx) apStopListening(); }, 120000);
   } catch (err) {
-    panel.style.display = 'none';
-    btn.textContent = 'listen for a pass';
-    alert('Microphone unavailable: ' + err.message +
-      '\n\nThe pass can still be pasted as a link.');
-  }
+    btn.textContent = t('ui.join.listen');
+    msg.textContent = 'Microphone unavailable. Check permissions or paste the invitation.';
+  } finally { btn.disabled = false; }
 }
 
 if (typeof window !== 'undefined') {

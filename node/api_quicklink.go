@@ -4,13 +4,39 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 
 	"github.com/drrainlab/quiet_places/protocol/id"
 	"github.com/drrainlab/quiet_places/protocol/quicklink"
 )
 
+// InviteInbox holds the most recent OS handoff in memory while the app
+// unlocks. Parsing here is deliberately stricter than pasting words: no
+// path, arbitrary URL, query, credentials, or word correction.
+type InviteInbox struct{ link atomic.Pointer[string] }
+
+func (i *InviteInbox) Put(raw string) bool {
+	if len(raw) > 96 || !strings.HasPrefix(raw, quicklink.Scheme) {
+		return false
+	}
+	s := strings.TrimSuffix(raw, "/")
+	tok, err := quicklink.Parse(s)
+	if err != nil || tok.String() != s {
+		return false
+	}
+	i.link.Store(&s)
+	return true
+}
+
 // Quick link routes (SP-1). Registered from api.go.
 func (a *APIServer) routeQuickLinks(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/quicklinks/consume-launch", a.auth(func(w http.ResponseWriter, r *http.Request) {
+		var link *string
+		if a.InviteInbox != nil {
+			link = a.InviteInbox.link.Swap(nil)
+		}
+		writeJSON(w, map[string]any{"link": link})
+	}))
 	mux.HandleFunc("POST /api/quicklinks", a.auth(a.handleMintQuickLink))
 	mux.HandleFunc("GET /api/quicklinks", a.auth(a.handleListQuickLinks))
 	mux.HandleFunc("DELETE /api/quicklinks/{hint}", a.auth(a.handleWithdrawQuickLink))

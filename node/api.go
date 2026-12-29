@@ -41,6 +41,9 @@ type APIServer struct {
 	pairingMu sync.Mutex
 	pairing   *pairingUI
 
+	// Set by the desktop shell before serving, including cold app launches.
+	InviteInbox *InviteInbox
+
 	// playerOrigin is set once, at startup, by a shell that asked for a
 	// loopback listener because its own origin cannot lend an embed an
 	// identity. Written before the window loads and never again.

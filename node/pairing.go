@@ -41,6 +41,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/drrainlab/quiet_places/kernel/crypto"
@@ -439,14 +440,16 @@ func decodeFreight(data []byte) (*freightDoc, error) {
 // PairingHost is one offer's life at the runtime: a listener the offer
 // points at, and the single-use ceremony behind it.
 type PairingHost struct {
-	r        *Runtime
-	node     *lan.Node
-	ceremony *pairing.ParentCeremony
-	offer    []byte
-	conns    chan *lan.Conn
-	port     int
-	beacon   [32]byte
-	stop     chan struct{}
+	r         *Runtime
+	node      *lan.Node
+	ceremony  *pairing.ParentCeremony
+	offer     []byte
+	conns     chan *lan.Conn
+	port      int
+	beacon    [32]byte
+	stop      chan struct{}
+	closeOnce sync.Once
+	expires   time.Time
 }
 
 // BeginPairing mints the offer and opens the door it names. Authority only:
@@ -463,7 +466,13 @@ func (r *Runtime) BeginPairing(bind string, nowUnix uint64) (*PairingHost, error
 		return nil, err
 	}
 	conns := make(chan *lan.Conn, 4)
-	port, err := node.Listen(bind, func(c *lan.Conn) { conns <- c })
+	port, err := node.Listen(bind, func(c *lan.Conn) {
+		select {
+		case conns <- c:
+		default:
+			c.Close()
+		}
+	})
 	if err != nil {
 		node.Close()
 		return nil, err
@@ -485,11 +494,20 @@ func (r *Runtime) BeginPairing(bind string, nowUnix uint64) (*PairingHost, error
 		node.Close()
 		return nil, err
 	}
-	return &PairingHost{
+	h := &PairingHost{
 		r: r, node: node, ceremony: pairing.NewParentCeremony(offer),
 		offer: offer.Encode(), conns: conns, port: port,
 		beacon: pairing.BeaconID(offer.Secret), stop: make(chan struct{}),
-	}, nil
+		expires: time.Unix(int64(offer.ExpiresAt), 0),
+	}
+	go func() {
+		select {
+		case <-time.After(time.Until(h.expires)):
+			h.Close()
+		case <-h.stop:
+		}
+	}()
+	return h, nil
 }
 
 // Announce broadcasts the pairing beacon on udpAddr until the host closes:
@@ -521,12 +539,18 @@ func (h *PairingHost) OfferBytes() []byte { return h.offer }
 
 // Close shuts the door. Idempotent; an unspent offer simply dies with it.
 func (h *PairingHost) Close() {
-	select {
-	case <-h.stop:
-	default:
+	h.closeOnce.Do(func() {
 		close(h.stop)
-	}
-	h.node.Close()
+		h.node.Close()
+		for {
+			select {
+			case c := <-h.conns:
+				c.Close()
+			default:
+				return
+			}
+		}
+	})
 }
 
 // PairingAttempt is one dial-in that survived the hellos. Digits go on the
@@ -536,6 +560,7 @@ type PairingAttempt struct {
 
 	host    *PairingHost
 	session *pairing.ParentSession
+	conn    *lan.Conn
 }
 
 // Accept admits the next dial-in through the hello exchange. A stranger's
@@ -544,11 +569,14 @@ type PairingAttempt struct {
 func (h *PairingHost) Accept(nowUnix uint64) (*PairingAttempt, error) {
 	select {
 	case conn := <-h.conns:
-		s, err := h.ceremony.Run(conn, nowUnix)
+		s, err := h.ceremony.Run(conn, max(nowUnix, uint64(time.Now().Unix())))
 		if err != nil {
+			conn.Close()
 			return nil, err
 		}
-		return &PairingAttempt{Digits: s.Digits, host: h, session: s}, nil
+		return &PairingAttempt{Digits: s.Digits, host: h, session: s, conn: conn}, nil
+	case <-h.stop:
+		return nil, pairing.ErrOfferExpired
 	case <-time.After(pairing.OfferTTLSeconds * time.Second):
 		return nil, pairing.ErrOfferExpired
 	}
@@ -560,6 +588,9 @@ func (h *PairingHost) Accept(nowUnix uint64) (*PairingAttempt, error) {
 func (a *PairingAttempt) Approve(nowUnix uint64) error {
 	if err := a.session.AwaitChildConfirm(); err != nil {
 		return err
+	}
+	if !a.host.expires.IsZero() && !time.Now().Before(a.host.expires) {
+		return pairing.ErrOfferExpired
 	}
 	if err := a.session.Confirm(); err != nil {
 		return err
@@ -726,14 +757,26 @@ func JoinAsPairedDeviceVia(dir string, passphrase, offerBytes []byte,
 		}
 	}
 
-	// The same rule as restore, for the same reason: pairing writes an
-	// identity, and identities are never written over each other.
-	if err := requireEmptyDir(dir); err != nil {
+	// Inspect() itself leaves node.lock on a first run. Hold that lock
+	// throughout enrollment and refuse every other entry, even a lone file.
+	lock, err := storage.Lock(dir)
+	if err != nil {
 		return err
+	}
+	defer lock.Release()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 || entries[0].Name() != storage.LockFileName || !entries[0].Type().IsRegular() {
+		return errors.New("node: pairing needs a fresh device; existing data was not changed")
 	}
 	offer, err := pairing.DecodeOffer(offerBytes)
 	if err != nil {
 		return err
+	}
+	if offer.ExpiresAt > uint64(time.Now().Unix())+pairing.OfferTTLSeconds+5 {
+		return errors.New("node: check the clocks on both devices and make a new pairing code")
 	}
 	node, err := lan.NewNode()
 	if err != nil {
@@ -765,12 +808,15 @@ func JoinAsPairedDeviceVia(dir string, passphrase, offerBytes []byte,
 	}
 	defer conn.Close()
 
-	cs, err := pairing.RunChildCeremony(offer, conn, nowUnix)
+	cs, err := pairing.RunChildCeremony(offer, conn, max(nowUnix, uint64(time.Now().Unix())))
 	if err != nil {
 		return err
 	}
 	if !approve(cs.Digits) {
 		return errors.New("node: pairing declined at the digits")
+	}
+	if offer.Expired(uint64(time.Now().Unix())) {
+		return pairing.ErrOfferExpired
 	}
 	if err := cs.Confirm(); err != nil {
 		return err

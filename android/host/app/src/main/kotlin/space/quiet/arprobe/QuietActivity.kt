@@ -204,6 +204,8 @@ class QuietActivity : ComponentActivity() {
      * Activity long before a page exists.
      */
     private var pendingTarget: JSONObject? = null
+    private var pendingInvite: String? = null
+    private var interfaceReady = false
 
     private val controller by lazy { RuntimeController.get(this) }
 
@@ -282,6 +284,7 @@ class QuietActivity : ComponentActivity() {
             }
         }
 
+    private val pairMic = PairMicrophone(this)
     private val requestMic =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val req = pendingMic
@@ -666,8 +669,8 @@ class QuietActivity : ComponentActivity() {
             UnlockRoute.CODE, UnlockRoute.ASK -> Unit
         }
 
-        controller.addListener(runtimeListener)   // also renders the current state
         takeTarget(intent)
+        controller.addListener(runtimeListener)   // also renders the current state
     }
 
     override fun onDestroy() {
@@ -686,6 +689,7 @@ class QuietActivity : ComponentActivity() {
     // having left, and a gate that re-locked behind its own prompt would
     // never open.
     override fun onStop() {
+        pairMic.stop()
         leftAt = android.os.SystemClock.elapsedRealtime()
         super.onStop()
     }
@@ -1007,6 +1011,7 @@ class QuietActivity : ComponentActivity() {
         web.visibility = View.VISIBLE
         if (loaded != url) {
             loaded = url
+            interfaceReady = false
             web.loadUrl(url)
         }
         deliverTarget()
@@ -1387,15 +1392,34 @@ class QuietActivity : ComponentActivity() {
         })
 
         panel.addView(SpaceLook.section(this, "Or: this is my second device"))
+        val pairNote = SpaceLook.note(this,
+            "Choose a code for this phone, then listen on the same Wi-Fi. Play the sound from Settings → Devices on the other device.")
+        panel.addView(pairNote)
+        panel.addView(SpaceLook.primary(this, "Listen for pairing code").apply {
+            setOnClickListener {
+                if (controller.hasPairingData()) {
+                    pairNote.text = "This phone already has data. Sound pairing needs a fresh profile."
+                    return@setOnClickListener
+                }
+                unlockMessage = null
+                pickCode(back = { showFreshOnboarding(text) }) { pin ->
+                    showPairListener(pin, text)
+                }
+            }
+        })
         val offerField = SpaceLook.input(this, "Pairing code from the other device").apply {
             inputType = InputType.TYPE_CLASS_TEXT
+            visibility = View.GONE
         }
         panel.addView(offerField)
-        val pairNote = SpaceLook.note(this, "On the other device: Settings → Devices → Pair a new device. " +
-            "Your name and spaces come across with the pairing.")
-        panel.addView(pairNote)
-        panel.addView(SpaceLook.plain(this, "Pair with my other device").apply {
+        panel.addView(SpaceLook.plain(this, "Paste a pairing code instead").apply {
             setOnClickListener {
+                if (offerField.visibility != View.VISIBLE) {
+                    offerField.visibility = View.VISIBLE
+                    setText("Pair with my other device")
+                    offerField.requestFocus()
+                    return@setOnClickListener
+                }
                 val offer = offerField.text.toString().trim()
                 if (offer.isEmpty()) { pairNote.text = "Paste the code first."; return@setOnClickListener }
                 val proceed = {
@@ -1404,25 +1428,7 @@ class QuietActivity : ComponentActivity() {
                         startPairCeremony(offer, code, text)
                     }
                 }
-                if (controller.hasIdentity() || controller.dataDir().listFiles()?.isNotEmpty() == true) {
-                    // The dir is somebody's. Pairing writes an identity, and
-                    // identities are never written over each other — so the
-                    // fork is the PERSON'S to take, with its cost spelled out.
-                    AlertDialog.Builder(this@QuietActivity)
-                        .setTitle("This phone already holds Quiet data")
-                        .setMessage("To pair as your other device, everything Quiet " +
-                            "keeps on this phone must be erased first: its identity, " +
-                            "its spaces' local history, its remembered code. " +
-                            "This cannot be undone. Erase and pair?")
-                        .setPositiveButton("Erase and pair") { _, _ ->
-                            val err = controller.startOver()
-                            if (err != null) { pairNote.text = err } else { proceed() }
-                        }
-                        .setNegativeButton("Keep it", null)
-                        .show()
-                    return@setOnClickListener
-                }
-                proceed()
+                preparePairing(offer, pairNote, proceed)
             }
         })
 
@@ -1439,6 +1445,67 @@ class QuietActivity : ComponentActivity() {
         val screen = SpaceLook.screen(this, panel)
         root.addView(screen)
         statusPanel = screen
+    }
+
+    private fun showPairListener(pin: String, backText: String) {
+        statusPanel?.let { root.removeView(it) }
+        val panel = SpaceLook.card(this)
+        panel.addView(SpaceLook.title(this, "Pairing"))
+        val note = SpaceLook.note(this, "Allow the microphone, then play the sound.")
+        panel.addView(note)
+        val listen = pairMic.attach(panel, note) { offer ->
+            try {
+                space.quiet.quietcore.Quietcore.checkHeardOffer(offer)
+            } catch (_: Exception) {
+                note.text = "No current local code. Check Wi-Fi and make a new code on the other device."
+                return@attach
+            }
+            if (controller.hasPairingData()) {
+                note.text = "This profile is no longer empty. No data was changed."
+                return@attach
+            }
+            startPairCeremony(offer, pin, backText)
+        }
+        panel.addView(SpaceLook.ghost(this, "Back").apply {
+            setOnClickListener { pairMic.stop(); showFreshOnboarding(backText) }
+        })
+        val screen = SpaceLook.screen(this, panel)
+        root.addView(screen)
+        statusPanel = screen
+        listen.post {
+            if (statusPanel === screen && listen.isShown) listen.performClick()
+        }
+    }
+
+    private fun preparePairing(offer: String, note: TextView, proceed: () -> Unit) {
+        pairMic.stop()
+        fun valid(): Boolean = try {
+            space.quiet.quietcore.Quietcore.checkPairOffer(offer)
+            true
+        } catch (_: Exception) {
+            note.text = "Invalid or expired device code. Make a new one in Settings → Devices."
+            false
+        }
+        if (!valid()) return
+        if (!controller.hasPairingData()) {
+            proceed()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("This phone already holds Quiet data")
+            .setMessage("To pair as your other device, everything Quiet " +
+                "keeps on this phone must be erased first: its identity, " +
+                "its spaces' local history, its remembered code. " +
+                "This cannot be undone. Erase and pair?")
+            .setPositiveButton("Erase and pair") { _, _ ->
+                // A code can expire while the confirmation is open.
+                if (valid()) {
+                    val err = controller.startOver()
+                    if (err != null) note.text = err else proceed()
+                }
+            }
+            .setNegativeButton("Keep it", null)
+            .show()
     }
 
     /**
@@ -1467,6 +1534,8 @@ class QuietActivity : ComponentActivity() {
         panel.addView(SpaceLook.title(this, "Pairing"))
         val pairNote = SpaceLook.note(this, "Reaching your other device…")
         panel.addView(pairNote)
+        val sky = PairSky(this)
+        panel.addView(sky)
         val pairDigits = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 34f
@@ -1484,15 +1553,25 @@ class QuietActivity : ComponentActivity() {
         root.addView(screen)
         statusPanel = screen
 
-        var cancelled = false
+        val decline = SpaceLook.ghost(this, "Digits don’t match").apply {
+            visibility = View.GONE
+            setOnClickListener {
+                visibility = View.GONE
+                approveBtn.visibility = View.GONE
+                space.quiet.quietcore.Quietcore.pairDecline()
+            }
+        }
+        panel.addView(decline)
         val poll = object : Runnable {
             override fun run() {
-                if (cancelled) return
+                if (statusPanel !== screen) return
                 val st = controller.pairState()
                 when (st.optString("stage")) {
                     "digits" -> {
                         pairDigits.text = st.optString("digits")
+                        sky.showDigits(pairDigits.text.toString())
                         approveBtn.visibility = View.VISIBLE
+                        decline.visibility = View.VISIBLE
                         pairNote.text = "Compare with the other screen. Continue only if the digits match."
                         web.postDelayed(this, 400)
                     }
@@ -1512,16 +1591,10 @@ class QuietActivity : ComponentActivity() {
         }
         approveBtn.setOnClickListener {
             approveBtn.visibility = View.GONE
+            decline.visibility = View.GONE
             pairNote.text = "Waiting for the other device to approve too…"
             controller.pairApprove()
         }
-        panel.addView(SpaceLook.ghost(this, "Start over").apply {
-            setOnClickListener {
-                cancelled = true
-                unlockMessage = null
-                showFreshOnboarding(backText)
-            }
-        })
         web.postDelayed(poll, 400)
     }
 
@@ -1618,6 +1691,12 @@ class QuietActivity : ComponentActivity() {
             panel.addView(offerField)
             val pairNote = hintView("On the other device: Settings → Devices → Pair a new device.")
             panel.addView(pairNote)
+            val listenBtn = pairMic.attach(panel, pairNote) { code ->
+                offerField.setText(code)
+                pairNote.text = "Code received. Tap Pair and compare the six digits."
+            }
+            val sky = PairSky(this)
+            panel.addView(sky)
             val pairDigits = TextView(this).apply {
                 gravity = Gravity.CENTER
                 textSize = 34f
@@ -1631,6 +1710,15 @@ class QuietActivity : ComponentActivity() {
             }
             panel.addView(approveBtn)
             val pairBtn = SpaceLook.plain(this, "Pair with my other device")
+            val declineBtn = SpaceLook.ghost(this, "Digits don’t match").apply {
+                visibility = View.GONE
+                setOnClickListener {
+                    visibility = View.GONE
+                    approveBtn.visibility = View.GONE
+                    space.quiet.quietcore.Quietcore.pairDecline()
+                }
+            }
+            panel.addView(declineBtn)
             panel.addView(pairBtn)
             val poll = object : Runnable {
                 override fun run() {
@@ -1638,7 +1726,9 @@ class QuietActivity : ComponentActivity() {
                     when (st.optString("stage")) {
                         "digits" -> {
                             pairDigits.text = st.optString("digits")
+                            sky.showDigits(pairDigits.text.toString())
                             approveBtn.visibility = View.VISIBLE
+                            declineBtn.visibility = View.VISIBLE
                             pairNote.text = "Compare with the other screen. Continue only if the digits match."
                             web.postDelayed(this, 400)
                         }
@@ -1650,8 +1740,11 @@ class QuietActivity : ComponentActivity() {
                         "failed" -> {
                             pairNote.text = "Failed: " + st.optString("error")
                             pairBtn.isEnabled = true
+                            listenBtn.isEnabled = true
                             approveBtn.visibility = View.GONE
+                            declineBtn.visibility = View.GONE
                             pairDigits.text = ""
+                            sky.showDigits("")
                         }
                         else -> web.postDelayed(this, 400)
                     }
@@ -1659,6 +1752,7 @@ class QuietActivity : ComponentActivity() {
             }
             approveBtn.setOnClickListener {
                 approveBtn.visibility = View.GONE
+                declineBtn.visibility = View.GONE
                 pairNote.text = "Waiting for the other device to approve too…"
                 controller.pairApprove()
             }
@@ -1666,6 +1760,7 @@ class QuietActivity : ComponentActivity() {
                 val refusal = controller.pairStart(pass, offer)
                 if (refusal != null) { pairNote.text = refusal; return }
                 pairBtn.isEnabled = false
+                listenBtn.isEnabled = false
                 pairNote.text = "Reaching your other device…"
                 web.postDelayed(poll, 400)
             }
@@ -1679,25 +1774,7 @@ class QuietActivity : ComponentActivity() {
                     pairNote.text = note.text
                     return@setOnClickListener
                 }
-                if (controller.hasIdentity() || controller.dataDir().listFiles()?.isNotEmpty() == true) {
-                    // The dir is somebody's. Pairing writes an identity, and
-                    // identities are never written over each other — so the
-                    // fork is the PERSON'S to take, with its cost spelled out.
-                    AlertDialog.Builder(this@QuietActivity)
-                        .setTitle("This phone already holds Quiet data")
-                        .setMessage("To pair as your other device, everything Quiet " +
-                            "keeps on this phone must be erased first: its identity, " +
-                            "its spaces' local history, its remembered code. " +
-                            "This cannot be undone. Erase and pair?")
-                        .setPositiveButton("Erase and pair") { _, _ ->
-                            val err = controller.startOver()
-                            if (err != null) { pairNote.text = err } else { beginPair(offer, pass) }
-                        }
-                        .setNegativeButton("Keep it", null)
-                        .show()
-                    return@setOnClickListener
-                }
-                beginPair(offer, pass)
+                preparePairing(offer, pairNote) { beginPair(offer, pass) }
             }
 
             if (fresh) panel.addView(sectionLabel("Or: start fresh on this phone"))
@@ -1856,6 +1933,14 @@ class QuietActivity : ComponentActivity() {
     // ------------------------------------------------------------ deep links
 
     private fun takeTarget(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val link = intent.dataString ?: return
+            if (link.length <= 96 && Regex("""quiet://[a-z]{3,12}(\.[a-z]{3,12}){4}/?""").matches(link)) {
+                pendingInvite = link
+                intent.data = null
+            }
+            return
+        }
         val space = intent?.getStringExtra(EXTRA_SPACE) ?: return
         pendingTarget = JSONObject()
             .put("space_id", space)
@@ -1905,8 +1990,12 @@ class QuietActivity : ComponentActivity() {
     }
 
     private fun deliverTarget() {
+        if (!interfaceReady || uiLocked || web.visibility != View.VISIBLE) return
+        pendingInvite?.let { link ->
+            pendingInvite = null
+            web.evaluateJavascript("window.quietInvite && window.quietInvite(" + JSONObject.quote(link) + ");", null)
+        }
         val target = pendingTarget ?: return
-        if (web.visibility != View.VISIBLE) return
         pendingTarget = null
         web.evaluateJavascript(
             "window.quietOpen && window.quietOpen($target);",
@@ -1959,6 +2048,12 @@ class QuietActivity : ComponentActivity() {
     }
 
     private inner class LocalOnlyClient : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String) {
+            super.onPageFinished(view, url)
+            interfaceReady = loaded != null && url.substringBefore('#') == loaded
+            if (interfaceReady) deliverTarget()
+        }
+
         override fun shouldOverrideUrlLoading(
             view: WebView,
             request: WebResourceRequest,
@@ -1984,7 +2079,11 @@ class QuietActivity : ComponentActivity() {
             if (!request.isForMainFrame) return false
             val host = request.url.host
             if (host == "127.0.0.1" || host == "localhost") return false
-            startActivity(Intent(Intent.ACTION_VIEW, request.url as Uri))
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, request.url as Uri))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this@QuietActivity, "No app can open this link.", Toast.LENGTH_SHORT).show()
+            }
             return true
         }
     }

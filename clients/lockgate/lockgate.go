@@ -35,6 +35,7 @@ import (
 	"context"
 	"crypto/rand"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -45,9 +46,10 @@ import (
 	"sync"
 	"time"
 
-	"encoding/base64"
+	webui "github.com/drrainlab/quiet_places/clients/web-ui"
 	"github.com/drrainlab/quiet_places/kernel/passcode"
 	"github.com/drrainlab/quiet_places/node"
+	"github.com/drrainlab/quiet_places/protocol/pairing"
 	"github.com/drrainlab/quiet_places/transports/lan"
 )
 
@@ -162,6 +164,11 @@ func (g *Gate) Handler() http.Handler {
 	mux.HandleFunc("/pair/start", g.pairStart)
 	mux.HandleFunc("/pair/state", g.pairState)
 	mux.HandleFunc("/pair/approve", g.pairApprove)
+	mux.HandleFunc("/pair/decline", g.pairDecline)
+	audioAssets := http.FileServer(http.FS(webui.FS()))
+	for _, path := range []string{"/audiopass.js", "/pair-spectrum.js", "/pair-sky.js"} {
+		mux.Handle("GET "+path, audioAssets)
+	}
 	// Everything that is not one of the above is the screen itself.
 	mux.HandleFunc("/", g.screen)
 	return mux
@@ -416,11 +423,13 @@ func writeJSON(w http.ResponseWriter, v any) {
 // node.Open then opens as a secondary.
 
 type pairFlow struct {
-	mu      sync.Mutex
-	stage   string // running | digits | done | failed
-	digits  string
-	fail    string
-	approve chan struct{}
+	mu       sync.Mutex
+	stage    string // running | digits | done | failed
+	digits   string
+	fail     string
+	approve  chan struct{}
+	decline  chan struct{}
+	finished chan struct{}
 }
 
 func (g *Gate) pairStart(w http.ResponseWriter, r *http.Request) {
@@ -435,6 +444,7 @@ func (g *Gate) pairStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Passphrase string `json:"passphrase"`
 		Offer      string `json:"offer"`
+		Heard      bool   `json:"heard"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil {
 		writeJSON(w, map[string]any{"ok": false, "reason": "malformed"})
@@ -446,17 +456,35 @@ func (g *Gate) pairStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	offer, err := decodeOfferLoose(body.Offer)
-	if err != nil {
+	parsed, parseErr := pairing.DecodeOffer(offer)
+	if err != nil || parseErr != nil {
 		writeJSON(w, map[string]any{"ok": false, "reason": "bad_offer"})
+		return
+	}
+	if body.Heard && !parsed.CanAutoDial() {
+		writeJSON(w, map[string]any{"ok": false, "reason": "not_local"})
+		return
+	}
+	expires := time.Unix(int64(parsed.ExpiresAt), 0)
+	if time.Until(expires) <= 0 {
+		writeJSON(w, map[string]any{"ok": false, "reason": "expired"})
 		return
 	}
 	g.mu.Lock()
 	if g.pair != nil {
-		g.mu.Unlock()
-		writeJSON(w, map[string]any{"ok": false, "reason": "in_progress"})
-		return
+		g.pair.mu.Lock()
+		retry := g.pair.stage == "failed"
+		g.pair.mu.Unlock()
+		if !retry {
+			g.mu.Unlock()
+			writeJSON(w, map[string]any{"ok": false, "reason": "in_progress"})
+			return
+		}
 	}
-	flow := &pairFlow{stage: "running", approve: make(chan struct{})}
+	flow := &pairFlow{
+		stage: "running", approve: make(chan struct{}),
+		decline: make(chan struct{}), finished: make(chan struct{}),
+	}
 	g.pair = flow
 	g.mu.Unlock()
 
@@ -467,10 +495,14 @@ func (g *Gate) pairStart(w http.ResponseWriter, r *http.Request) {
 				flow.mu.Lock()
 				flow.stage, flow.digits = "digits", digits
 				flow.mu.Unlock()
-				// The human's yes arrives via /pair/approve; a closed gate
-				// window abandons the ceremony, which costs the offer nothing.
-				<-flow.approve
-				return true
+				select {
+				case <-flow.approve:
+					return time.Now().Before(expires)
+				case <-flow.decline:
+					return false
+				case <-time.After(min(time.Until(expires), pairing.OfferTTLSeconds*time.Second)):
+					return false
+				}
 			}, uint64(time.Now().Unix()))
 		flow.mu.Lock()
 		if err != nil {
@@ -482,11 +514,9 @@ func (g *Gate) pairStart(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			// The keystore exists now; the caller's node.Open makes it real.
 			g.deliver(Credentials{Passphrase: []byte(pass)})
-		} else {
-			g.mu.Lock()
-			g.pair = nil // a failed ceremony frees the screen to try again
-			g.mu.Unlock()
 		}
+		// Keep failures visible to the poller until a new attempt replaces them.
+		close(flow.finished)
 	}()
 	writeJSON(w, map[string]any{"ok": true})
 }
@@ -504,7 +534,15 @@ func (g *Gate) pairState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"stage": flow.stage, "digits": flow.digits, "error": flow.fail})
 }
 
+func (g *Gate) pairDecline(w http.ResponseWriter, r *http.Request) {
+	g.pairDecide(w, r, false)
+}
+
 func (g *Gate) pairApprove(w http.ResponseWriter, r *http.Request) {
+	g.pairDecide(w, r, true)
+}
+
+func (g *Gate) pairDecide(w http.ResponseWriter, r *http.Request, approve bool) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "post only", http.StatusMethodNotAllowed)
 		return
@@ -520,10 +558,27 @@ func (g *Gate) pairApprove(w http.ResponseWriter, r *http.Request) {
 	ok := flow.stage == "digits"
 	if ok {
 		flow.stage = "running"
-		close(flow.approve)
+		if approve {
+			close(flow.approve)
+		} else {
+			close(flow.decline)
+		}
 	}
 	flow.mu.Unlock()
-	writeJSON(w, map[string]any{"ok": ok})
+	if !ok {
+		writeJSON(w, map[string]any{"ok": false})
+		return
+	}
+	// Opening the node replaces the gate's HTTP handler. The authorising
+	// POST, not a later poll on the replaced handler, carries the token.
+	<-flow.finished
+	if !approve {
+		writeJSON(w, map[string]any{"ok": true})
+	} else if flow.stage == "done" {
+		writeJSON(w, map[string]any{"ok": true, "token": g.token})
+	} else {
+		writeJSON(w, map[string]any{"ok": false, "error": flow.fail})
+	}
 }
 
 // decodeOfferLoose accepts the offer however a human got it here: standard

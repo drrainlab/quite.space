@@ -20,6 +20,8 @@ package wailsx
 
 import (
 	"net/http"
+	"runtime"
+	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -66,17 +68,46 @@ type Options struct {
 	// to the node, which stretches its relay heartbeat while nobody looks
 	// — a laptop on battery pays the same radio bill a phone does, only
 	// slower.
-	OnAttend func(focused bool)
+	OnAttend       func(focused bool)
+	OnURL          func(string) bool
+	DefaultProfile bool
 }
 
 // Run owns the process until the application quits.
 func Run(o Options) error {
-	app := application.New(application.Options{
+	// The link itself never crosses into ExecJS, logs or a page URL.
+	var current atomic.Pointer[application.WebviewWindow]
+	launch := func(raw string) {
+		if o.OnURL == nil || !o.OnURL(raw) {
+			return
+		}
+		win := current.Load()
+		if win == nil {
+			return
+		}
+		win.Show()
+		win.Focus()
+		win.ExecJS("window.dispatchEvent(new Event('quiet-invite'))")
+	}
+	opts := application.Options{
 		Name:        o.Name,
 		Description: o.Description,
 		Icon:        o.Icon,
 		Assets:      application.AssetOptions{Handler: o.Handler},
-	})
+	}
+	// Linux starts a second process for x-scheme-handler. Keep separate
+	// --data test profiles independent of the default profile.
+	if runtime.GOOS == "linux" && o.DefaultProfile {
+		opts.SingleInstance = &application.SingleInstanceOptions{
+			UniqueID: "space.quite.desktop",
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				for _, arg := range data.Args {
+					launch(arg)
+				}
+			},
+		}
+	}
+	app := application.New(opts)
 
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  o.Title,
@@ -85,6 +116,10 @@ func Run(o Options) error {
 		URL:    o.URL,
 
 		DevToolsEnabled: o.DevTools,
+	})
+	current.Store(win)
+	app.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(e *application.ApplicationEvent) {
+		launch(e.Context().URL())
 	})
 
 	// The window is not the node. Closing it hides it — the node keeps

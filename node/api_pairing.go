@@ -72,7 +72,7 @@ func (a *APIServer) handleBeginPairing(w http.ResponseWriter, r *http.Request) {
 	}
 	host, err := a.rt.BeginPairing(pairingBind(), uint64(time.Now().Unix()))
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
+		httpErr(w, http.StatusConflict, err)
 		return
 	}
 	// The beacon fallback runs for the offer's whole life: DHCP does not
@@ -80,11 +80,11 @@ func (a *APIServer) handleBeginPairing(w http.ResponseWriter, r *http.Request) {
 	host.Announce(lan.MulticastAddr)
 	p := &pairingUI{host: host, stage: "listening"}
 	a.pairing = p
-	go p.acceptLoop()
 	writeJSON(w, map[string]any{
 		"offer": base64.StdEncoding.EncodeToString(host.OfferBytes()),
-		"stage": p.stage,
+		"stage": "listening",
 	})
+	go p.acceptLoop()
 }
 
 // acceptLoop admits dial-ins until one survives the hellos: a stranger's
@@ -95,6 +95,9 @@ func (p *pairingUI) acceptLoop() {
 		attempt, err := p.host.Accept(uint64(time.Now().Unix()))
 		p.mu.Lock()
 		if p.stage != "listening" {
+			if attempt != nil {
+				attempt.conn.Close()
+			}
 			p.mu.Unlock()
 			return // cancelled or superseded while we waited
 		}
@@ -106,6 +109,7 @@ func (p *pairingUI) acceptLoop() {
 		if errors.Is(err, pairing.ErrOfferExpired) || errors.Is(err, pairing.ErrOfferSpent) {
 			p.stage, p.fail = "failed", err.Error()
 			p.mu.Unlock()
+			p.host.Close()
 			return
 		}
 		p.mu.Unlock() // a stranger; keep listening
@@ -122,6 +126,11 @@ func (a *APIServer) handlePairingStatus(w http.ResponseWriter, r *http.Request) 
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.stage == "digits" && time.Now().After(p.host.expires) {
+		p.stage, p.fail = "failed", pairing.ErrOfferExpired.Error()
+		p.attempt.conn.Close()
+		p.host.Close()
+	}
 	writeJSON(w, map[string]any{
 		"stage":  p.stage,
 		"digits": p.digits,
@@ -152,6 +161,8 @@ func (a *APIServer) handleApprovePairing(w http.ResponseWriter, r *http.Request)
 	// request: the phone's human and the desktop's human press in whichever
 	// order they like.
 	go func() {
+		defer p.host.Close()
+		defer attempt.conn.Close()
 		err := attempt.Approve(uint64(time.Now().Unix()))
 		p.mu.Lock()
 		if err != nil {
@@ -177,6 +188,9 @@ func (a *APIServer) handleCancelPairing(w http.ResponseWriter, r *http.Request) 
 func (p *pairingUI) close() {
 	p.mu.Lock()
 	if p.stage == "listening" || p.stage == "digits" {
+		if p.attempt != nil {
+			p.attempt.conn.Close()
+		}
 		p.stage = "failed"
 		p.fail = "cancelled"
 	}

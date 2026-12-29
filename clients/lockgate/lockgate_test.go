@@ -2,6 +2,7 @@ package lockgate
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -9,10 +10,110 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/drrainlab/quiet_places/kernel/storage"
 	"github.com/drrainlab/quiet_places/node"
 )
+
+func TestPairRefusesExistingFilesAndAllowsRetry(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := gate(t, dir)
+	path := filepath.Join(dir, "keep-me")
+	if err := os.WriteFile(path, []byte("mine"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := node.Open(t.TempDir(), []byte("parent password"), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	host, err := parent.BeginPairing("127.0.0.1:0", uint64(time.Now().Unix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	body := map[string]string{"passphrase": "new device password", "offer": base64.RawURLEncoding.EncodeToString(host.OfferBytes())}
+	for range 2 {
+		if res := postJSON(t, srv.URL+"/pair/start", body); res["ok"] != true {
+			t.Fatal(res)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		st := getJSON(t, srv.URL+"/pair/state")
+		for st["stage"] == "running" && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			st = getJSON(t, srv.URL+"/pair/state")
+		}
+		if st["stage"] != "failed" || st["error"] == nil {
+			t.Fatalf("expected a visible refusal: %v", st)
+		}
+		if kept, err := os.ReadFile(path); err != nil || string(kept) != "mine" {
+			t.Fatal("existing data was changed")
+		}
+	}
+}
+
+func TestPairFromInspectedFirstRun(t *testing.T) {
+	dir := t.TempDir()
+	srv, g := gate(t, dir)
+	if state := getJSON(t, srv.URL+"/state"); state["mode"] != "create" {
+		t.Fatal(state)
+	}
+	parent, err := node.Open(t.TempDir(), []byte("parent password"), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	now := uint64(time.Now().Unix())
+	host, err := parent.BeginPairing("127.0.0.1:0", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	body := map[string]string{"passphrase": "new device password", "offer": base64.RawURLEncoding.EncodeToString(host.OfferBytes())}
+	if res := postJSON(t, srv.URL+"/pair/start", body); res["ok"] != true {
+		t.Fatal(res)
+	}
+	approved := make(chan error, 1)
+	digits := make(chan string, 1)
+	go func() {
+		attempt, err := host.Accept(now)
+		if err == nil {
+			digits <- attempt.Digits
+			err = attempt.Approve(now)
+		}
+		approved <- err
+	}()
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		st := getJSON(t, srv.URL+"/pair/state")
+		if st["stage"] == "digits" {
+			if st["digits"] != <-digits {
+				t.Fatal("confirmation digits differ")
+			}
+			break
+		}
+		if st["stage"] != "running" || time.Now().After(deadline) {
+			t.Fatalf("no digits on first run: %v", st)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	res := postJSON(t, srv.URL+"/pair/approve", nil)
+	if res["ok"] != true || res["token"] != "test-token" {
+		t.Fatalf("cannot navigate into the paired app: %v", res)
+	}
+	if err := <-approved; err != nil {
+		t.Fatal(err)
+	}
+	child, err := node.Open(dir, (<-g.Opened()).Passphrase, "unused")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Close()
+	if child.PrincipalID != parent.PrincipalID || child.Device.ID == parent.Device.ID {
+		t.Fatal("expected same person, different device")
+	}
+}
 
 // gate stands one up over a temp directory. httptest is the whole harness:
 // the gate is an http.Handler and nothing about it needs a window.

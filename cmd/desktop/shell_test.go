@@ -102,6 +102,10 @@ func TestALockedShellServesTheGateAndRefusesTheAPI(t *testing.T) {
 // ui` serves, and the token the gate handed out is the one that opens it.
 func TestUnlockingSwapsInTheRealInterface(t *testing.T) {
 	s, srv := shellOn(t, t.TempDir())
+	const invitation = "quiet://abacus.abide.ablaze.abloom.abroad"
+	if !s.invites.Put(invitation) || s.invites.Put(invitation+"?redirect=1") || s.invites.Put("https://example.org") {
+		t.Fatal("unexpected OS invitation filter")
+	}
 
 	done := make(chan error, 1)
 	go func() { done <- s.Await(context.Background()) }()
@@ -120,6 +124,19 @@ func TestUnlockingSwapsInTheRealInterface(t *testing.T) {
 	// anybody who asks.
 	if code, _ := get(t, srv.URL+"/api/status"); code == http.StatusOK {
 		t.Fatal("the API answered without a token")
+	}
+	take := func(token string) string {
+		t.Helper()
+		resp, err := http.Post(srv.URL+"/api/quicklinks/consume-launch?token="+token, "application/json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return string(body)
+	}
+	if strings.Contains(take("wrong"), invitation) || !strings.Contains(take(s.token), invitation) || strings.Contains(take(s.token), invitation) {
+		t.Fatal("desktop handoff must be authenticated and delivered once")
 	}
 }
 

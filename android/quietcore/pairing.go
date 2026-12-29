@@ -18,6 +18,7 @@ import (
 
 	"github.com/drrainlab/quiet_places/kernel/passcode"
 	"github.com/drrainlab/quiet_places/node"
+	"github.com/drrainlab/quiet_places/protocol/pairing"
 	"github.com/drrainlab/quiet_places/transports/lan"
 )
 
@@ -27,11 +28,51 @@ var (
 	pairDigits  string
 	pairFail    string
 	pairApprove chan struct{}
+	pairCancel  chan struct{}
 )
 
 // HasIdentity reports whether the data dir already holds a keystore — the
 // question the first screen asks before offering to pair.
 func HasIdentity(dir string) bool { return node.Inspect(dir).HasIdentity }
+
+// CheckPairOffer lets the host reject an invalid or expired code before
+// offering to replace existing data. It does not dial or claim the offer.
+func CheckPairOffer(code string) error {
+	_, _, err := readPairOffer(code)
+	return err
+}
+
+// CheckHeardOffer is required before starting a connection without a paste.
+func CheckHeardOffer(code string) error {
+	raw, _, err := readPairOffer(code)
+	if err != nil {
+		return err
+	}
+	o, err := pairing.DecodeOffer(raw)
+	if err != nil || !o.CanAutoDial() {
+		return errors.New("no local address: check Wi-Fi on both devices")
+	}
+	return nil
+}
+
+func readPairOffer(code string) ([]byte, time.Time, error) {
+	raw, err := decodeOfferLoose(code)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	o, err := pairing.DecodeOffer(raw)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	now := uint64(time.Now().Unix())
+	if o.Expired(now) {
+		return nil, time.Time{}, pairing.ErrOfferExpired
+	}
+	if o.ExpiresAt > now+pairing.OfferTTLSeconds+5 {
+		return nil, time.Time{}, errors.New("check the clocks on both devices and make a new pairing code")
+	}
+	return raw, time.Unix(int64(o.ExpiresAt), 0), nil
+}
 
 // PairStart begins the child ceremony against an EMPTY data dir. The offer
 // is base64 in any of its dialects, exactly as a human pastes it.
@@ -41,11 +82,12 @@ func PairStart(dir, passphrase, offerB64, deviceLabel string) error {
 	if pairStage == "running" || pairStage == "digits" {
 		return errors.New("quietcore: a pairing is already in progress")
 	}
-	offer, err := decodeOfferLoose(offerB64)
+	offer, expires, err := readPairOffer(offerB64)
 	if err != nil {
 		return err
 	}
-	approve := make(chan struct{})
+	approve, cancel := make(chan struct{}), make(chan struct{})
+	pairCancel = cancel
 	pairStage, pairDigits, pairFail, pairApprove = "running", "", "", approve
 	go func() {
 		err := node.JoinAsPairedDeviceVia(dir, []byte(passphrase), offer,
@@ -53,10 +95,17 @@ func PairStart(dir, passphrase, offerB64, deviceLabel string) error {
 				pairMu.Lock()
 				pairStage, pairDigits = "digits", digits
 				pairMu.Unlock()
-				<-approve
-				return true
+				select {
+				case <-approve:
+					return time.Now().Before(expires)
+				case <-cancel:
+					return false
+				case <-time.After(min(time.Until(expires), pairing.OfferTTLSeconds*time.Second)):
+					return false
+				}
 			}, uint64(time.Now().Unix()))
 		pairMu.Lock()
+		pairCancel = nil
 		if err != nil {
 			pairStage, pairFail = "failed", err.Error()
 		} else {
@@ -83,7 +132,20 @@ func PairApprove() {
 	defer pairMu.Unlock()
 	if pairStage == "digits" {
 		pairStage = "running"
+		pairCancel = nil
 		close(pairApprove)
+	}
+}
+
+// PairDecline releases a pending comparison. Never interrupt a confirmed
+// enrollment while it may be saving the new identity.
+func PairDecline() {
+	pairMu.Lock()
+	defer pairMu.Unlock()
+	if pairStage == "digits" && pairCancel != nil {
+		close(pairCancel)
+		pairCancel = nil
+		pairStage = "running"
 	}
 }
 

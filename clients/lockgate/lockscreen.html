@@ -15,11 +15,11 @@
     --acc:#d39ae7; --warm:#ffb35c; --join:#6fdc8c; --star:#dfe8ff;
   }
   *{box-sizing:border-box}
-  html,body{height:100%}
+  html,body{min-height:100%}
   body{
     margin:0; background:var(--bg); color:var(--fg);
     font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Inter,sans-serif;
-    display:grid; place-items:center; overflow:hidden;
+    display:grid; place-items:center; min-height:100svh; overflow-x:hidden;
     padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
 
@@ -194,6 +194,18 @@
     box-shadow:inset 0 1px 0 rgba(255,255,255,.18), 0 0 28px -8px rgba(211,154,231,.6)}
   .go:active{transform:scale(.99)}
   .go[disabled]{opacity:.4; cursor:default; box-shadow:none; transform:none}
+  .pairbox { margin-top: 16px; }
+  #pairDigits { margin: 8px 0; }
+  #pairListen, #mkPair { padding: 11px; background: transparent; }
+  #pairBack { background: none; border: 0; margin: 12px auto; }
+  @media (max-height:900px) {
+    .card { padding:20px 24px; }
+    .mark { width:42px; height:42px; margin-bottom:8px; }
+    .sub,.dots { margin-bottom:12px; }
+    .key { height:52px; }
+    .go { padding:12px; margin-top:12px; }
+    .make input { padding:12px; }
+  }
 
   /* The project's floor: nothing moves for somebody who asked for that.
      The sky stays — it is a picture, not an animation. */
@@ -281,6 +293,7 @@
       <a class="mk-alt" id="mkAlt" tabindex="0" role="button">
         or use a long passphrase instead
       </a>
+      <button class="go" id="mkPair">Pair with my other device</button>
     </div>
 
     <div class="make" id="makeBox">
@@ -315,15 +328,19 @@
            device's Settings → Devices → Pair; the six digits must match on
            both screens before anything is written here. -->
       <div class="pairbox" id="pairBox">
-        <p class="warn" id="pairIntro">Already using Quiet Spaces on another device?
-          Paste the pairing code it shows, and this device becomes yours too.</p>
+        <p class="warn" id="pairIntro">Use the same Wi-Fi. On your other device open
+          Settings → Devices → Pair a new device. Paste the code or listen before playing it.</p>
         <label for="pairOffer">Pairing code from your other device</label>
         <input id="pairOffer" type="text" spellcheck="false" autocomplete="off"
                placeholder="the code from Settings → Devices">
-        <p class="match" id="pairSay" role="status"></p>
+        <button class="go" id="pairListen">Listen for pairing code</button>
+        <p class="warn" id="pairSay" role="status"></p>
+        <canvas id="pairSky" hidden aria-hidden="true" style="width:min(100%,320px);height:auto;margin:0 auto"></canvas>
         <p class="digits" id="pairDigits" style="font-size:2em;letter-spacing:.3em;text-align:center"></p>
         <button class="go" id="pairGo">Pair this device</button>
         <button class="go" id="pairYes" style="display:none">The digits match</button>
+        <button class="mk-alt" id="pairNo" style="display:none">Digits don’t match</button>
+        <button class="mk-alt" id="pairBack">Back to setup</button>
       </div>
     </div>
 
@@ -335,6 +352,9 @@
     </p>
   </main>
 
+<script src="/audiopass.js"></script>
+<script src="/pair-spectrum.js"></script>
+<script src="/pair-sky.js"></script>
 <script>
 (() => {
   const dotsEl = document.getElementById('dots');
@@ -523,6 +543,7 @@
   // The long way in stays one click away for anybody who wants to carry
   // their own key — and it is the same screen it always was.
   mkAlt.onclick = () => {
+    mode = 'long';
     mkTop.style.display = 'none';
     mkBot.style.display = 'none';
     padEl.style.display = 'none';
@@ -533,6 +554,15 @@
     subEl.textContent = 'Make this device yours';
     say('');
     makeName.focus();
+  };
+  document.getElementById('mkPair').onclick = () => {
+    mkAlt.click();
+    mode = 'pair';
+    subEl.textContent = 'Pair this device';
+    makeName.style.display = 'none';
+    document.querySelector('label[for="makeName"]').style.display = 'none';
+    makeGo.style.display = 'none';
+    makePass.focus();
   };
 
   function shake() {
@@ -702,10 +732,77 @@
   // ---- pairing (the child half, before any identity exists) ----
   const pairGo = document.getElementById('pairGo');
   const pairYes = document.getElementById('pairYes');
+  const pairNo = document.getElementById('pairNo');
   const pairSay = document.getElementById('pairSay');
   const pairDigits = document.getElementById('pairDigits');
+  const pairListen = document.getElementById('pairListen');
+  const pairOffer = document.getElementById('pairOffer');
+  let listening = null;
+  let listenGeneration = 0;
+  function stopListening() {
+    listenGeneration++;
+    listening?.stop();
+    listening = null;
+    pairListen.textContent = 'Listen for pairing code';
+  }
+  window.addEventListener('pagehide', stopListening);
+  pairListen.onclick = async () => {
+    if (listening) {
+      stopListening();
+      pairSay.textContent = '';
+      return;
+    }
+    pairListen.disabled = true;
+    const generation = ++listenGeneration;
+    pairSay.textContent = 'Allow microphone access, then play the code.';
+    try {
+      const rx = await apListen(st => {
+        if (st.pass) {
+          stopListening();
+          pairOffer.value = st.pass;
+          if (mode === 'pair' && makePass.value.length >= minPass && makePass2.value === makePass.value) {
+            pairStart(true).catch(() => pairFailed('Connection lost. Try again.'));
+          } else {
+            pairSay.textContent = 'Code received. Set this device’s passphrase and choose Pair this device.';
+          }
+        } else {
+          pairSay.textContent = st.total ? 'Receiving: ' + st.have + '/' + st.total
+            : 'Listening… play the code on your other device.';
+        }
+      }, 'pair');
+      if (document.hidden || generation !== listenGeneration) return rx.stop();
+      listening = rx;
+      pairListen.textContent = 'Stop listening';
+      pairSay.textContent = 'Listening… play the code on your other device.';
+      setTimeout(() => {
+        if (listening !== rx) return;
+        stopListening();
+        pairSay.textContent = 'No complete code. Listen again, or paste it.';
+      }, 30000);
+    } catch {
+      pairSay.textContent = 'No microphone access. Allow it in Settings or paste the code.';
+    } finally { pairListen.disabled = pairGo.disabled; }
+  };
   let pairTimer = null;
-  async function pairStart() {
+  let confirming = false;
+  const pairBack = document.getElementById('pairBack');
+  pairBack.onclick = () => { stopListening(); location.reload(); };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && (listening || (pairListen.disabled && !pairGo.disabled))) {
+      stopListening();
+      pairSay.textContent = 'Stopped listening.';
+    }
+  });
+  function pairFailed(message) {
+    clearTimeout(pairTimer);
+    confirming = false;
+    pairBack.disabled = pairGo.disabled = pairListen.disabled = makeGo.disabled = false;
+    pairYes.style.display = pairNo.style.display = 'none';
+    pairDigits.textContent = '';
+    showPairSky(document.getElementById('pairSky'), '');
+    pairSay.textContent = message;
+  }
+  async function pairStart(heard = false) {
     const offer = document.getElementById('pairOffer').value.trim();
     const pass = makePass.value;
     if (!offer) { pairSay.textContent = 'Paste the code first.'; return; }
@@ -715,49 +812,73 @@
     if (makePass2.value !== pass) {
       pairSay.textContent = 'The two passphrase fields differ.'; return;
     }
-    pairGo.disabled = true;
+    stopListening();
+    pairBack.disabled = pairGo.disabled = pairListen.disabled = makeGo.disabled = true;
     const r = await fetch('/pair/start', { method: 'POST',
       headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ passphrase: pass, offer }) });
+      body: JSON.stringify({ passphrase: pass, offer, heard }) });
     const j = await r.json();
     if (!j.ok) {
-      pairGo.disabled = false;
-      pairSay.textContent = j.reason === 'bad_offer' ? 'That code does not read as an offer.'
+      pairFailed(j.reason === 'bad_offer' ? 'That code does not read as an offer.'
+        : j.reason === 'expired' ? 'Code expired. Make a new one on the other device.'
+        : j.reason === 'not_local' ? 'No local address. Check that both devices are on the same Wi-Fi.'
         : j.reason === 'too_short' ? 'The passphrase is too short.'
-        : 'Could not start: ' + (j.reason || 'unknown');
+        : 'Could not start: ' + (j.reason || 'unknown'));
       return;
     }
     pairSay.textContent = 'Reaching your other device…';
-    pairTimer = setInterval(pairPoll, 400);
+    pollAgain();
+  }
+  function pollAgain() {
+    pairTimer = setTimeout(() => pairPoll().catch(() => pairFailed('Connection lost. Try again.')), 400);
   }
   async function pairPoll() {
     const r = await fetch('/pair/state');
     const st = await r.json();
+    if (confirming) return;
     if (st.stage === 'digits') {
       pairDigits.textContent = st.digits;
-      pairYes.style.display = '';
+      showPairSky(document.getElementById('pairSky'), st.digits);
+      if (pairYes.style.display === 'none') {
+        pairYes.style.display = pairNo.style.display = '';
+        pairNo.scrollIntoView({ block: 'nearest' });
+      }
       pairSay.textContent = 'Compare with the other screen. Continue only if the digits match.';
-    } else if (st.stage === 'done') {
-      clearInterval(pairTimer);
-      pairSay.textContent = 'Paired — opening…';
-      // The gate delivers the credentials itself; the page just waits to be
-      // replaced by the real interface.
-    } else if (st.stage === 'failed') {
-      clearInterval(pairTimer);
-      pairGo.disabled = false;
-      pairYes.style.display = 'none';
-      pairDigits.textContent = '';
-      pairSay.textContent = 'Failed: ' + (st.error || 'unknown');
+    } else if (st.stage !== 'running') {
+      pairFailed(st.error || 'Pairing stopped. Try again.');
+      return;
     }
+    pollAgain();
   }
-  pairYes.onclick = async () => {
-    pairYes.style.display = 'none';
-    await fetch('/pair/approve', { method: 'POST' });
-    pairSay.textContent = 'Waiting for the other device to approve too…';
+  pairNo.onclick = async () => {
+    confirming = true;
+    clearTimeout(pairTimer);
+    pairYes.style.display = pairNo.style.display = 'none';
+    try {
+      await fetch('/pair/decline', { method: 'POST' });
+      pairOffer.value = '';
+      pairFailed('Cancelled. Make a new code on the other device.');
+    } catch { pairFailed('Connection lost. Try again.'); }
   };
-  pairGo.onclick = pairStart;
+  pairYes.onclick = async () => {
+    confirming = true;
+    clearTimeout(pairTimer);
+    pairYes.style.display = pairNo.style.display = 'none';
+    pairSay.textContent = 'Waiting for the other device to approve too…';
+    try {
+      const res = await fetch('/pair/approve', { method: 'POST' }).then(r => r.json());
+      if (!res.ok || !res.token) return pairFailed(res.error || 'Code expired. Try again.');
+      pairSay.textContent = 'Paired. Opening…';
+      arrive(res.token);
+    } catch { pairFailed('Connection lost. Reopen Quite to check this device.'); }
+  };
+  pairGo.onclick = () => pairStart().catch(() => pairFailed('Could not start pairing. Try again.'));
   makePass.addEventListener('keydown', e => { if (e.key === 'Enter') makePass2.focus(); });
-  makePass2.addEventListener('keydown', e => { if (e.key === 'Enter') create(); });
+  makePass2.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    if (mode === 'pair') pairOffer.focus();
+    else if (!makeGo.disabled) create();
+  });
   makeName.addEventListener('keydown', e => { if (e.key === 'Enter') makePass.focus(); });
 
   padEl.addEventListener('click', e => {

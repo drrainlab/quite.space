@@ -186,6 +186,8 @@ type QuickLinkInfo struct {
 	// RelayNote says plainly what this required, because a quick link is the
 	// one sharing path in this app that is not air-gapped.
 	RelayNote string `json:"relay_note"`
+	Relay     string `json:"relay"`
+	Segment   bool   `json:"segment"`
 }
 
 // MintQuickLink mints a pass into a space and parks it on the relay under a
@@ -347,6 +349,7 @@ func (r *Runtime) mintLink(space id.TerminalID, o QuickLinkOptions) (QuickLinkIn
 		return QuickLinkInfo{}, err
 	}
 	title := r.spaceTitle(space)
+	segment := r.SegmentDescriptor()
 	sealed, err := quicklink.Seal(tok, quicklink.Payload{
 		PassLink: pass.Link,
 		From:     r.DisplayName(),
@@ -360,7 +363,7 @@ func (r *Runtime) mintLink(space id.TerminalID, o QuickLinkOptions) (QuickLinkIn
 		// moment nobody can send anybody a configuration.
 		//
 		// Absent when no radio is attached, which is exactly today's link.
-		Segment: r.SegmentDescriptor(),
+		Segment: segment,
 	})
 	if err != nil {
 		return QuickLinkInfo{}, err
@@ -399,6 +402,10 @@ func (r *Runtime) mintLink(space id.TerminalID, o QuickLinkOptions) (QuickLinkIn
 				"withdrawn from here: %w", saveErr)
 	}
 
+	fetchNote := "It is fetched once and then gone."
+	if door == quicklink.DoorShared {
+		fetchNote = "Several devices can fetch it until the link expires."
+	}
 	return QuickLinkInfo{
 		Link:      tok.String(),
 		Phrase:    tok.Phrase(),
@@ -406,9 +413,11 @@ func (r *Runtime) mintLink(space id.TerminalID, o QuickLinkOptions) (QuickLinkIn
 		Space:     space.Hex(),
 		Title:     title,
 		ExpiresAt: expires.Unix(),
+		Relay:     relayAddr,
+		Segment:   segment.Present(),
 		RelayNote: "The pass waits on " + relayAddr + ", encrypted under these words. " +
-			"The relay cannot read it. It is fetched once and then gone." +
-			segmentNote(r.SegmentDescriptor()),
+			"The relay cannot read it. " + fetchNote +
+			segmentNote(segment),
 	}, nil
 }
 

@@ -611,6 +611,10 @@ class RuntimeController private constructor(appContext: Context) {
 
     fun hasIdentity(): Boolean = Quietcore.hasIdentity(dataDir().absolutePath)
 
+    // hasIdentity() itself probes the directory lock, leaving node.lock.
+    fun hasPairingData(): Boolean =
+        hasIdentity() || dataDir().listFiles()?.any { it.name != "node.lock" || !it.isFile } != false
+
     /** Starts the ceremony; returns null on success or the refusal's text.
      *  The multicast lock is held for the ceremony's life: the BEACON is the
      *  fallback when the offer's address guess is stale, and without the

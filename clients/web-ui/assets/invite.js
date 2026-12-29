@@ -1,12 +1,7 @@
 // UX-3 — THE INVITE HUB and the one-field door.
 //
-// Two intents, then the carrier. "Into this space" is a Space Pass (the
-// person asks to enter, this device confirms — ADR-012); "a new
-// conversation" is a quick link (five words that open a NEW place —
-// QL-0). Both existed; the person used to be asked to pick the protocol
-// entity first. The dialog keeps every id the pass and quick-link code
-// already wire to, so the mechanics are untouched: this file only decides
-// what is visible when.
+// Choose the destination before the carrier. Existing spaces can issue a
+// pass directly or park it for ten minutes behind a five-word link.
 
 let hubIntentNow = '';
 let hubCarrierNow = 'link';
@@ -14,33 +9,44 @@ let hubCarrierNow = 'link';
 function hubOpen(intent) {
   const dlg = document.getElementById('dlgPass');
   if (!dlg) return;
-  if (intent === 'space') {
-    const s = typeof currentSpace === 'function' ? currentSpace() : null;
-    if (s && typeof openPass === 'function') { openPass(s); return; } // openPass ends in hubIntent('space')
-    intent = 'new';
-  }
-  hubIntent(intent);
+  // Initialise the pass pane even when opening "new" from Me. Otherwise
+  // switching tabs could reuse the last space's pass.
+  const s = currentSpace();
+  if (s?.owned && !s.visibility) openPass(s);
+  if (intent === 'new' || !s?.owned || s.visibility) hubIntent('new');
   if (!dlg.open) dlg.showModal();
 }
 
 function hubIntent(intent) {
-  hubIntentNow = intent;
+  if (typeof apStopSend === 'function') apStopSend();
   const space = typeof currentSpace === 'function' ? currentSpace() : null;
-  const canSpace = !!(space && space.owned && !space.visibility);
+  const canSpace = !!(space?.owned && !space.visibility && space.id === passSpace);
+  const intoSpace = intent !== 'new';
+  if (intoSpace && !canSpace) return;
+  hubIntentNow = intent;
   const bSpace = document.getElementById('hubIntentSpace');
   const bNew = document.getElementById('hubIntentNew');
-  if (bSpace) { bSpace.hidden = !canSpace; bSpace.classList.toggle('sel', intent === 'space'); }
+  if (bSpace) { bSpace.hidden = !canSpace; bSpace.classList.toggle('sel', intoSpace); }
   if (bNew) bNew.classList.toggle('sel', intent === 'new');
   const paneSpace = document.getElementById('hubSpace');
   const paneNew = document.getElementById('hubNew');
   if (paneSpace) paneSpace.hidden = intent !== 'space';
-  if (paneNew) paneNew.hidden = intent !== 'new';
+  if (paneNew) paneNew.hidden = intent === 'space';
+  const kind = document.getElementById('spaceInviteKind');
+  kind.hidden = !intoSpace;
+  kind.querySelectorAll('button').forEach((btn, i) => {
+    const active = i === (intent === 'space-link' ? 1 : 0);
+    btn.classList.toggle('sel', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
   if (intent === 'space') hubCarrier(hubCarrierNow);
+  else qlSetTarget(intoSpace ? space : null);
 }
 
 // The carriers of a minted pass: link (the code), QR, sound. One shown at
 // a time; the tabs appear only once there is something to carry.
 function hubCarrier(c) {
+  if (c !== 'sound' && typeof apStopSend === 'function') apStopSend();
   hubCarrierNow = c;
   const ready = document.getElementById('passReady');
   const tabs = document.getElementById('hubCarriers');
@@ -63,11 +69,15 @@ function hubCarrier(c) {
 function joinAnyInput() {
   const el = document.getElementById('joinAny');
   if (!el) return;
-  const v = el.value.trim();
-  const words = v.replace(/^quiet:\/\//, '');
+  resetLinkPreview();
+  const raw = el.value.trim();
+  const v = qlNativeLink(raw) || raw;
+  const words = v.replace(/^quiet:\/\//i, '');
   const looksLikeWords = v === '' || /^[a-zA-Z][a-zA-Z .\-]{0,80}$/.test(words) && words.split(/[ .]+/).filter(Boolean).length <= 8;
   const mode = looksLikeWords ? 'link' : 'pass';
   if (typeof joinSetMode === 'function') joinSetMode(mode);
+  document.getElementById('joinWords').value = '';
+  document.getElementById('joinPass').value = '';
   if (mode === 'link') {
     const w = document.getElementById('joinWords');
     if (w) { w.value = v; if (typeof qlOnWordsInput === 'function') qlOnWordsInput(); }
