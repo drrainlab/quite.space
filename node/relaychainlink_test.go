@@ -36,7 +36,9 @@ func TestPresenceDoesNotSeverTheChainThroughARelay(t *testing.T) {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 
 	alice := openRuntime(t, t.TempDir(), "alice")
+	defer alice.Close()
 	bob := openRuntime(t, t.TempDir(), "bob")
+	defer bob.Close()
 
 	tid, err := alice.CreateSpace("the line")
 	if err != nil {
@@ -120,7 +122,9 @@ func TestPresenceAtTheTipIsStillNotRelayed(t *testing.T) {
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 
 	alice := openRuntime(t, t.TempDir(), "alice")
+	defer alice.Close()
 	bob := openRuntime(t, t.TempDir(), "bob")
+	defer bob.Close()
 	tid, err := alice.CreateSpace("the line")
 	if err != nil {
 		t.Fatal(err)
