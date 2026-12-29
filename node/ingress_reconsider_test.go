@@ -216,6 +216,27 @@ func TestCertificateAdmissionReconsidersHeldIngress(t *testing.T) {
 	}
 }
 
+func TestCloseDrainsIngressReconsideration(t *testing.T) {
+	rt := openRuntime(t, t.TempDir(), "alice")
+	rt.Close()
+
+	// Once the directory lock is released, even the first pass must be
+	// finished: opening the hold can create a directory on disk.
+	select {
+	case <-rt.startupReconsidered:
+	default:
+		t.Fatal("Close returned before the startup ingress pass finished")
+	}
+
+	// A late admission notification must not start another pass.
+	rt.admissionStateChanged()
+	rt.holdMu.Lock()
+	defer rt.holdMu.Unlock()
+	if rt.reconsiderRunning || rt.reconsiderDirty {
+		t.Fatal("a closed node still accepted ingress reconsideration")
+	}
+}
+
 // A held frame may itself be a control event, so admission of it changes
 // admission state again. That must coalesce, never recurse out of a reducer.
 func TestReconsiderationDoesNotReenterItself(t *testing.T) {

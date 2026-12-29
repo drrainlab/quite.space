@@ -1193,7 +1193,11 @@ func (r *Runtime) Close() {
 	}
 
 	done := make(chan struct{})
-	go func() { r.wg.Wait(); close(done) }()
+	go func() {
+		r.disarmIngressReconsider()
+		r.wg.Wait()
+		close(done)
+	}()
 	select {
 	case <-done:
 	case <-time.After(closeGrace):

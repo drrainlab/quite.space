@@ -245,16 +245,18 @@ func admissionRelevantSchema(schema string) bool {
 // inline, because callers hold r.mu and the pass needs it.
 func (r *Runtime) admissionStateChanged() {
 	r.holdMu.Lock()
+	defer r.holdMu.Unlock()
+	if !r.ingressArmed {
+		// During Open the startup pass covers every change. During Close
+		// no new pass may start after the wait for workers begins.
+		return
+	}
 	r.reconsiderDirty = true
-	if r.reconsiderRunning || !r.ingressArmed {
-		// Not armed yet means we are still inside Open: the startup pass will
-		// see everything at once, against a fully reconstructed world.
-		r.holdMu.Unlock()
+	if r.reconsiderRunning {
 		return
 	}
 	r.reconsiderRunning = true
-	r.holdMu.Unlock()
-	go r.reconsiderLoop()
+	r.wg.Go(r.reconsiderLoop)
 }
 
 // reconsiderLoop drains the coalesced request. A held frame may itself be a
@@ -320,15 +322,24 @@ func (r *Runtime) reconsiderHeldIngress() {
 // the moment the world it must see is complete.
 func (r *Runtime) armIngressReconsider() {
 	r.holdMu.Lock()
+	defer r.holdMu.Unlock()
 	r.ingressArmed = true
 	r.reconsiderDirty = true
 	r.reconsiderRunning = true
 	done := r.startupReconsidered
-	r.holdMu.Unlock()
-	go func() {
+	r.wg.Go(func() {
 		r.reconsiderLoop()
 		close(done)
-	}()
+	})
+}
+
+// Registering a worker and disarming share holdMu, so Wait cannot
+// miss a pass that is about to open or write the hold directory.
+func (r *Runtime) disarmIngressReconsider() {
+	r.holdMu.Lock()
+	r.ingressArmed = false
+	r.reconsiderDirty = false
+	r.holdMu.Unlock()
 }
 
 // ---- backpressure (MD-0b step 5) ----
