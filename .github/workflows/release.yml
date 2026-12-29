@@ -166,7 +166,9 @@ jobs:
 
   macos:
     needs: version
-    runs-on: macos-latest
+    # Use the Intel pool while hosted arm64 jobs expire in the queue.
+    # The bundle and the lipo check below still require both architectures.
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
