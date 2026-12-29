@@ -1,8 +1,17 @@
-# Screenshots that can be retaken
+# Screenshot stand
 
-The pictures in the top-level README are not mock-ups: they are taken from
-a real two-node stand by a headless browser, so after an interface change
-they are retaken, not redrawn.
+These scripts capture the original desktop and phone examples in
+[`docs/screens/`](../../docs/screens/). They do not generate the newer
+Field Tapes series in the project README.
+
+The [Field Tapes](../../docs/screens/field-tapes/) gallery uses real captures
+of the web client at phone widths with fictional profiles and spaces.
+The radio peer is a second node on `terminal meshhub`, the readings come
+from the built-in greenhouse simulator, and the map uses fictional positions.
+The wide shots combine crops of these screens with AI-generated VHS artwork.
+The illustrated devices are not hardware photos.
+
+## Original examples
 
 ```sh
 go build -o ~/.quiet-stand/qp-terminal ./cmd/terminal
