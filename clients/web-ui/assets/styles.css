@@ -4668,9 +4668,18 @@ body.protocol .msg > * { grid-column: 1; }
   backdrop-filter: none; -webkit-backdrop-filter: none;
 }
 .bubble code, .bubble pre, .bubble .stamp, .bubble .asset-note { font-family: var(--font-mono); }
-/* Our own stamp carries the delivery mark, and "21:18 ✓✓" is wider than the
-   room the bare time was given. */
-.msg.own .bubble.stamped { padding-right: 66px; }
+/* Align the words with the speaker. Let the time and delivery marks take
+   their actual width, including in locales that display AM/PM. */
+#content .msg:not(.k-visual):not(.k-video) > .bubble {
+  background: none; border: 0; border-radius: 0; padding: 0;
+}
+#content .msg:not(.k-visual):not(.k-video) > .bubble.stamped {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px;
+}
+.msg:not(.k-visual):not(.k-video) > .stamped > :not(.stamp) { grid-column: 1; min-width: 0; }
+.msg:not(.k-visual):not(.k-video) > .stamped > .stamp {
+  position: static; order: 1; grid-column: 2; align-self: end; white-space: nowrap;
+}
 /* Reactions live under the bubble, and an empty row is no row. */
 .msg .res-row { margin-top: 5px; min-height: 0; }
 .msg .res-row:not(:has(.res-chip)) { display: none; }
@@ -4899,19 +4908,24 @@ body.pane-open #content::after {
   .conv-more > button:hover, .conv-more > button:focus-visible {
     background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); }
 }
-/* ---- the views: pills, all of them -----------------------------------
-   An underlined word is a 2015 tab. A view is a soft pill; the one you are
-   in is filled; nothing glows. Every view has a pill on a wide screen. */
+/* Space views keep a stable hit area in every language. */
 .space-nav { gap: 2px; }
-.space-tab {
-  border: 0; border-radius: 999px; padding: 5px 12px; min-height: 30px;
-  color: var(--dim); font-size: calc(13px * var(--font-scale)); white-space: nowrap;
+#viewSwitch .space-tab, #inviteBtn {
+  display: inline-grid; place-items: center; flex: none;
+  width: 36px; height: 36px; min-width: 36px; min-height: 36px;
+  border: 0; border-radius: 50%; padding: 0; color: var(--dim);
   transition: color .12s ease, background .12s ease;
 }
-.space-tab:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent); }
-.space-tab.sel {
-  color: var(--fg); font-weight: 600; text-shadow: none; border-bottom-color: transparent;
-  background: color-mix(in srgb, var(--fg) 10%, transparent);
+#viewSwitch .space-tab svg, #inviteBtn svg {
+  width: 20px; height: 20px; stroke-width: 1.8; pointer-events: none;
+}
+#viewSwitch .space-tab:hover, #inviteBtn:hover {
+  color: var(--fg); background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+#viewSwitch .space-tab.sel, #inviteBtn { color: var(--acc); }
+#viewSwitch .space-tab.sel svg { stroke-width: 2.2; }
+@media (pointer: coarse) {
+  #viewSwitch .space-tab, #inviteBtn { width: 44px; height: 44px; }
 }
 /* =====================================================================
    ---- UI-2 · CHARACTER: an instrument, not a web page -------------------
@@ -4976,9 +4990,7 @@ body.pane-open #content::after {
 #composer:focus-within {
   box-shadow: var(--edge-light), 0 0 0 1px color-mix(in srgb, var(--acc) 34%, transparent),
     0 10px 28px -18px rgba(0, 0, 0, .55); }
-.msg .bubble { box-shadow: var(--edge-light); }
-:root[data-theme="light"] .msg .bubble {
-  box-shadow: 0 1px 2px rgba(20, 28, 44, .07), 0 4px 14px -8px rgba(20, 28, 44, .14); }
+#content .msg:not(.media-fetching):not(.flash):not(.sig-target) > .bubble { box-shadow: none; }
 .msg > .msg-av, .space-av, .conv-icon {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--fg) 8%, transparent); }
 .space-more-menu, .attach-menu, .picker-menu { border: 0; border-radius: 14px; padding: 6px; }
@@ -5137,14 +5149,6 @@ body.reading #content::before { display: none; }
   background: linear-gradient(120deg, color-mix(in srgb, var(--acc) 17%, transparent),
     color-mix(in srgb, var(--acc2, var(--acc)) 10%, transparent));
 }
-#content .msg.own .bubble {
-  background: linear-gradient(135deg,
-    color-mix(in srgb, var(--acc) 11%, var(--bubble-own)),
-    color-mix(in srgb, var(--acc2, var(--acc)) 6%, var(--bubble-own)));
-  border-color: color-mix(in srgb, var(--acc) 22%, transparent);
-}
-#content .msg.k-visual:not(.media-fetching):not(.flash):not(.sig-target) .bubble,
-#content .msg.k-video:not(.media-fetching):not(.flash):not(.sig-target) .bubble { background: none; }
 #content .res-chip.res-own { border-color: var(--acc); color: var(--acc);
   background: color-mix(in srgb, var(--acc) 10%, transparent); }
 /* ---- the list's edge is a handle; the header frees the mark ------------ */

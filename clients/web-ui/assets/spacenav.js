@@ -116,12 +116,21 @@ function applySpaceNav(char) {
   return order[0];
 }
 
+function navLabelTab(b) {
+  const label = t('ui.convbar.view.' + b.dataset.v);
+  b.title = label;
+  b.setAttribute('aria-label', label);
+}
+
 function navTab(v) {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'space-tab';
   b.dataset.v = v;
-  b.textContent = t('ui.convbar.view.' + v);
+  const icons = document.getElementById('spaceViewIcons').content;
+  const icon = icons.querySelector(`[data-view="${v}"]`);
+  b.appendChild(icon.cloneNode(true));
+  navLabelTab(b);
   b.onclick = () => switchView(v);
   return b;
 }
@@ -163,9 +172,7 @@ function navOpenOverflow(anchor, hidden) {
 // only a tab promoted later wearing the new tongue. Relabel in place:
 // the tabs, the "···" hint, and the view's creation button.
 function navRelabel() {
-  document.querySelectorAll('#viewSwitch .space-tab[data-v]').forEach(b => {
-    b.textContent = t('ui.convbar.view.' + b.dataset.v);
-  });
+  document.querySelectorAll('#viewSwitch .space-tab[data-v]').forEach(navLabelTab);
   const more = document.querySelector('#viewSwitch .space-more');
   if (more && more.dataset.hidden) {
     more.title = more.dataset.hidden.split(',').filter(Boolean).map(v => t('ui.convbar.view.' + v)).join(' · ');
@@ -174,12 +181,12 @@ function navRelabel() {
   if (sel && sel.dataset.v) navApplyPrimary(sel.dataset.v);
 }
 
-// navMarkActive: the active tab is brighter text and a thin line, not a
-// filled pill. The strip should read as part of the space, not as a row
-// of controls stuck on top of it.
 function navMarkActive(v) {
-  document.querySelectorAll('#viewSwitch .space-tab').forEach(b =>
-    b.classList.toggle('sel', b.dataset.v === v));
+  document.querySelectorAll('#viewSwitch .space-tab[data-v]').forEach(b => {
+    const active = b.dataset.v === v;
+    b.classList.toggle('sel', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
   navApplyPrimary(v);
 }
 
