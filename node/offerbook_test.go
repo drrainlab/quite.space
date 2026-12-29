@@ -116,21 +116,24 @@ func TestOfferMarksAreKeyedPerEndpoint(t *testing.T) {
 	alice.guessRelaysOverride = []string{addrA, addrB}
 	alice.mu.Unlock()
 	alice.resetOffers()
+	// Relay A already handled setup traffic. Measure new frame puts on
+	// each endpoint, not the receipts that can arrive during either pass.
+	a0, b0 := loudPuts(srvA), loudPuts(srvB)
 	if _, err := alice.Say(tid, "на оба", SayOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	alice.relaySyncOnce(addrA)
-	a1, b1 := putsTotal(srvA), putsTotal(srvB)
-	if a1 == 0 || b1 == 0 {
-		t.Fatalf("the guess did not lay a copy on both relays (%d, %d)", a1, b1)
+	a1, b1 := loudPuts(srvA), loudPuts(srvB)
+	if a1 <= a0 || b1 <= b0 {
+		t.Fatalf("the guess did not lay a copy on both relays (%d, %d)", a1-a0, b1-b0)
 	}
 	if got := alice.offerBook.size(); got < 2 {
 		t.Fatalf("book holds %d marks for two mailboxes", got)
 	}
 	alice.relaySyncOnce(addrA)
 	alice.relaySyncOnce(addrA)
-	if putsTotal(srvA)-a1 > 1 || putsTotal(srvB)-b1 > 1 {
-		t.Fatalf("a quiet space kept re-mailing: A +%d, B +%d", putsTotal(srvA)-a1, putsTotal(srvB)-b1)
+	if da, db := loudPuts(srvA)-a1, loudPuts(srvB)-b1; da > 1 || db > 1 {
+		t.Fatalf("a quiet space kept re-mailing: A +%d, B +%d", da, db)
 	}
 }
 
