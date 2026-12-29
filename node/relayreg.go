@@ -191,7 +191,7 @@ var shippedBuiltinRegistry = RelayRegistry{
 			},
 			Official: true,
 			// Verified against the deployed relay TLS identity.
-			SPKIPins: []string{"utcmE8uagJ8mq2Ey8WlSs7nfcrDxXC6X0EsVeGJf1pM="},
+			SPKIPins: []string{"yBb1DgF9g7yqd3cOgwJLdQMOo/5oAelGD8IgTOOZyTo="},
 		},
 		{
 			// THE SECOND REGION, and the first time the backup rule has
