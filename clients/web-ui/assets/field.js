@@ -25,6 +25,8 @@ const FIELD = {
   proj: null,          // computed each draw from FIELD.view
   timer: null,         // poll while the view is open
   shareTimer: null,    // position emission loop
+  shareEpoch: 0,       // invalidate pending GPS fixes on exit or opt-out
+  request: 0,
   placing: false,      // "tap the map to place it"
   placingWhat: 'marker', // what the next tap creates: 'marker' | 'place'
   resizeObs: null,
@@ -49,19 +51,31 @@ function fieldCadenceKey() { return 'qp.field.cadence.' + current; }
 // ---- data + lifecycle ----
 
 async function refreshField() {
-  if (!current) return;
+  if (!current || pubView !== 'field') return;
+  const space = current, request = ++FIELD.request;
   const box = document.getElementById('field');
-  if (!box.dataset.built) fieldBuild(box);
+  if (box.dataset.built !== space) {
+    FIELD.resizeObs?.disconnect();
+    FIELD.resizeObs = FIELD.data = FIELD.view = FIELD.proj = null;
+    FIELD.sweeps = FIELD.actives = null;
+    fieldBuild(box);
+  }
+  let data;
   try {
-    FIELD.data = await api(`/api/spaces/${current}/field`);
+    data = await api(`/api/spaces/${space}/field`);
   } catch (e) { console.error(e); return; }
   // SP-3.2: completed sweeps (the reducer's facts, event wins) and this
   // node's live sessions. Both are allowed to fail without taking the map
   // down — an old node simply has no sweeps.
-  try { FIELD.sweeps = (await api(`/api/spaces/${current}/sweeps`)).sweeps || []; }
-  catch { FIELD.sweeps = FIELD.sweeps || []; }
-  try { FIELD.actives = (await api('/api/sweeps')).sweeps || []; }
-  catch { FIELD.actives = FIELD.actives || []; }
+  if (space !== current || request !== FIELD.request) return;
+  const [sweeps, active] = await Promise.all([
+    api(`/api/spaces/${space}/sweeps`).catch(() => null),
+    api('/api/sweeps').catch(() => null),
+  ]);
+  if (space !== current || request !== FIELD.request) return;
+  FIELD.data = data;
+  FIELD.sweeps = sweeps?.sweeps || FIELD.sweeps || [];
+  FIELD.actives = active?.sweeps || FIELD.actives || [];
   fieldSweepBannerSync();
   fieldDrawAll();
 }
@@ -70,6 +84,7 @@ async function refreshField() {
 // the way out (the ATMO.unmount discipline: a torn-off canvas keeps its
 // timers unless asked not to).
 function fieldTeardown() {
+  FIELD.request++;
   if (FIELD.timer) { clearInterval(FIELD.timer); FIELD.timer = null; }
   fieldStopSharing(false);
   FIELD.placing = false;
@@ -79,17 +94,19 @@ function fieldTeardown() {
   FIELD.view = null;
 }
 
-function fieldOnEnter() {
+function fieldOnEnter(restoreSharing = true) {
   if (!FIELD.timer) FIELD.timer = setInterval(() => {
     if (typeof pubView !== 'undefined' && pubView === 'field') refreshField();
   }, 10_000);
-  if (localStorage.getItem(fieldShareKey()) === '1') fieldStartSharing();
+  const share = document.getElementById('fieldShare');
+  share.checked = restoreSharing && localStorage.getItem(fieldShareKey()) === '1';
+  if (share.checked) fieldStartSharing();
 }
 
 // ---- the screen ----
 
 function fieldBuild(box) {
-  box.dataset.built = '1';
+  box.dataset.built = current;
   box.innerHTML = '';
 
   const bar = document.createElement('div');
@@ -100,6 +117,7 @@ function fieldBuild(box) {
   const share = document.createElement('label');
   share.className = 'field-share';
   const cb = document.createElement('input');
+  cb.id = 'fieldShare';
   cb.type = 'checkbox';
   cb.checked = localStorage.getItem(fieldShareKey()) === '1';
   cb.onchange = () => {
@@ -109,6 +127,7 @@ function fieldBuild(box) {
   share.appendChild(cb);
   const shareTxt = document.createElement('span');
   shareTxt.textContent = t('field.share_label');
+  shareTxt.dataset.i18n = 'field.share_label';
   share.appendChild(shareTxt);
   const ind = document.createElement('span');
   ind.id = 'fieldShareInd';
@@ -139,6 +158,7 @@ function fieldBuild(box) {
   base.appendChild(bcb);
   const baseTxt = document.createElement('span');
   baseTxt.textContent = t('field.basemap_label');
+  baseTxt.dataset.i18n = 'field.basemap_label';
   base.appendChild(baseTxt);
   bar.appendChild(base);
 
@@ -146,9 +166,15 @@ function fieldBuild(box) {
   // holds still under the hand and re-frames when asked.
   const fitBtn = document.createElement('button');
   fitBtn.className = 'btn-plain';
-  fitBtn.textContent = '⌖ ' + t('field.fit');
+  fitBtn.innerHTML = spaceIconSVG('compass', 21);
+  fitBtn.title = t('field.fit');
+  fitBtn.setAttribute('aria-label', fitBtn.title);
+  fitBtn.dataset.i18nAria = fitBtn.dataset.i18nTitle = 'field.fit';
   fitBtn.onclick = () => { FIELD.view = null; fieldScheduleDraw(); };
-  bar.appendChild(fitBtn);
+  const actions = document.createElement('div');
+  actions.className = 'field-actions';
+  actions.appendChild(fitBtn);
+  bar.appendChild(actions);
 
   // SP-3.2 follow-up: the door into sweeping was invisible. A sweep
   // starts on a geo-bearing object, and until this button the only way
@@ -160,11 +186,7 @@ function fieldBuild(box) {
   placeBtn.className = 'btn-plain';
   placeBtn.textContent = '⊕ ' + t('field.new_place');
   placeBtn.onclick = () => fieldArmPlace();
-  bar.appendChild(placeBtn);
-
-  const spread = document.createElement('span');
-  spread.style.flex = '1';
-  bar.appendChild(spread);
+  actions.appendChild(placeBtn);
 
   // Placing a marker is this view's CREATION act, so it lives in the
   // header's primary slot beside "+ post" and "+ object" (spacenav.js),
@@ -183,15 +205,15 @@ function fieldBuild(box) {
   ok.className = 'btn-tinted';
   ok.textContent = '✓ ' + t('field.im_ok');
   ok.onclick = () => fieldCheckin(false);
-  bar.appendChild(ok);
+  actions.appendChild(ok);
 
   const sos = document.createElement('button');
   sos.className = 'field-sos';
-  sos.textContent = '🆘 SOS';
+  sos.textContent = 'SOS';
   sos.onclick = async () => {
     if (await askConfirm(t('field.sos_confirm'), { ok: '🆘 SOS' })) fieldCheckin(true);
   };
-  bar.appendChild(sos);
+  actions.appendChild(sos);
   box.appendChild(bar);
 
   // SP-3.2 — the active-sweep banner: the in-app half of the session's
@@ -208,6 +230,14 @@ function fieldBuild(box) {
   wrap.className = 'field-map';
   const cv = document.createElement('canvas');
   wrap.appendChild(cv);
+  const empty = document.createElement('div');
+  empty.className = 'field-empty';
+  empty.hidden = true;
+  const text = document.createElement('span');
+  text.dataset.i18n = 'field.empty';
+  text.textContent = t(text.dataset.i18n);
+  empty.append(document.getElementById('spaceViewIcons').content.querySelector('[data-view="field"]').cloneNode(true), text);
+  wrap.appendChild(empty);
   box.appendChild(wrap);
   FIELD.canvas = cv;
   FIELD.ctx = cv.getContext('2d');
@@ -527,13 +557,8 @@ function fieldDrawMap() {
 
   const proj = fieldProjection(w, h);
   FIELD.proj = proj;
-  if (!proj) {
-    ctx.fillStyle = dim;
-    ctx.font = '13px system-ui';
-    ctx.textAlign = 'center';
-    ctx.fillText(t('field.empty'), w / 2, h / 2);
-    return;
-  }
+  FIELD.canvas.nextElementSibling.hidden = !!proj;
+  if (!proj) return;
   const d = FIELD.data;
 
   // The basemap goes UNDER everything, and the paper grid is what
@@ -1007,10 +1032,13 @@ function fieldCreatePlace() {
 
 function fieldStartSharing() {
   if (FIELD.shareTimer || !navigator.geolocation) return;
+  const space = current, epoch = ++FIELD.shareEpoch;
+  const active = () => epoch === FIELD.shareEpoch && space === current && pubView === 'field';
   const emit = () => {
-    if (typeof pubView === 'undefined' || pubView !== 'field') return;
+    if (!active()) return;
     navigator.geolocation.getCurrentPosition((fix) => {
-      api(`/api/spaces/${current}/position`, {
+      if (!active()) return;
+      api(`/api/spaces/${space}/position`, {
         method: 'POST',
         body: JSON.stringify({
           lat: fix.coords.latitude, lon: fix.coords.longitude,
@@ -1018,6 +1046,7 @@ function fieldStartSharing() {
           ttl_seconds: 600,
         }),
       }).then(() => {
+        if (!active()) return;
         const ind = document.getElementById('fieldShareInd');
         if (ind) { ind.classList.add('on'); }
         refreshField();
@@ -1029,6 +1058,7 @@ function fieldStartSharing() {
 }
 
 function fieldStopSharing(userAct) {
+  FIELD.shareEpoch++;
   if (FIELD.shareTimer) { clearInterval(FIELD.shareTimer); FIELD.shareTimer = null; }
   const ind = document.getElementById('fieldShareInd');
   if (ind) ind.classList.remove('on');
@@ -1040,12 +1070,14 @@ function fieldStopSharing(userAct) {
 // ---- check-in ----
 
 function fieldCheckin(sos) {
+  // An intentional check-in outlives the map, never its original addressee.
+  const space = current;
   const send = (pos) => {
     const body = { sos: !!sos };
     if (pos) { body.lat = pos.coords.latitude; body.lon = pos.coords.longitude; }
     const finish = () =>
-      api(`/api/spaces/${current}/checkin`, { method: 'POST', body: JSON.stringify(body) })
-        .then(() => refreshField())
+      api(`/api/spaces/${space}/checkin`, { method: 'POST', body: JSON.stringify(body) })
+        .then(() => { if (space === current) refreshField(); })
         .catch(e => console.error(e));
     if (navigator.getBattery) {
       navigator.getBattery().then(b => {

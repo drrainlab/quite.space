@@ -175,7 +175,9 @@ function mentionsRenderChips() {
   }
   bar.innerHTML = '';
   const text = document.getElementById('text')?.value || '';
-  const live = mentionsPayload(text);
+  // The reply strip already names the implicit recipient.
+  const live = mentionsPayload(text).filter(hex =>
+    !MENTION.implicit.has(hex) || typeof replyTarget === 'undefined' || replyTarget?.author !== hex);
   if (!live.length) { bar.style.display = 'none'; return; }
   bar.style.display = '';
   const label = document.createElement('span');

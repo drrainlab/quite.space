@@ -108,7 +108,7 @@ function applySpaceNav(char) {
     more.title = hidden.map(v => t('ui.convbar.view.' + v)).join(' · ');
     more.onclick = (ev) => {
       ev.stopPropagation();
-      navOpenOverflow(more, hidden);
+      navOpenOverflow(more, more.dataset.hidden.split(','));
     };
     sw.appendChild(more);
   }
@@ -145,21 +145,14 @@ function navOpenOverflow(anchor, hidden) {
     item.textContent = t('ui.convbar.view.' + v);
     item.onclick = () => {
       menu.remove();
-      // Promote it: a view somebody actually opened stops being an
-      // afterthought for the rest of this visit.
-      const sw = document.getElementById('viewSwitch');
-      const more = sw.querySelector('.space-more');
-      if (sw && more && !sw.querySelector(`.space-tab[data-v="${v}"]`)) {
-        sw.insertBefore(navTab(v), more);
-      }
       switchView(v);
     };
     menu.appendChild(item);
   }
   const r = anchor.getBoundingClientRect();
-  menu.style.left = Math.round(r.left) + 'px';
   menu.style.top = Math.round(r.bottom + 4) + 'px';
   document.body.appendChild(menu);
+  menu.style.left = Math.max(8, Math.min(Math.round(r.left), innerWidth - menu.offsetWidth - 8)) + 'px';
   setTimeout(() => {
     const off = () => { menu.remove(); document.removeEventListener('click', off); };
     document.addEventListener('click', off);
@@ -182,6 +175,17 @@ function navRelabel() {
 }
 
 function navMarkActive(v) {
+  // A workspace or a deep link can open a view behind the phone's overflow.
+  const sw = document.getElementById('viewSwitch');
+  const more = sw?.querySelector('.space-more');
+  const hidden = more?.dataset.hidden?.split(',') || [];
+  if (hidden.includes(v) && !sw.querySelector('.space-tab[data-v="' + v + '"]')) {
+    const last = more.previousElementSibling;
+    hidden[hidden.indexOf(v)] = last.dataset.v;
+    last.replaceWith(navTab(v));
+    more.dataset.hidden = hidden.join(',');
+    more.title = hidden.map(id => t('ui.convbar.view.' + id)).join(' · ');
+  }
   document.querySelectorAll('#viewSwitch .space-tab[data-v]').forEach(b => {
     const active = b.dataset.v === v;
     b.classList.toggle('sel', active);

@@ -932,6 +932,8 @@ function relayVerdict(base, rs, room) {
   // Silent by policy is not a verdict about the relay at all — the person
   // already knows, because they chose it, and connectionSummary is saying so.
   if (!rs || !rs.active || rs.blocked) return null;
+  // A new node has not heard back yet. Keep the actual local fallback.
+  if (rs.reachable === false && !rs.last_error) return null;
   // OUR relay answering is what "relay" on the chip means. last_error is the
   // last thing that went wrong ANYWHERE in the cycle — a peer's relay that is
   // down, an official relay a VPN cannot reach, a followed space whose
@@ -1032,11 +1034,13 @@ function showScreen(which) {
   const screens = {
     conversation: 'content', catalog: 'catalogScreen',
     signals: 'signalsScreen', preview: 'previewScreen',
+    network: 'networkScreen', empty: 'emptyScreen',
   };
   for (const [name, id] of Object.entries(screens)) {
     const el = document.getElementById(id);
     if (el) el.style.display = name === which ? '' : 'none';
   }
+  TERMINAL.screenChanged(which);
 }
 
 function connectionSummary(status) {
@@ -1211,7 +1215,7 @@ async function refresh() {
   if (typeof setReading === 'function') {
     const art = document.getElementById('pubArticle');
     const content = document.getElementById('content');
-    setReading(!!art && art.style.display !== 'none' &&
+    setReading(pubView === 'posts' && !!art && art.style.display !== 'none' &&
       !!content && content.style.display !== 'none');
   }
   try {
@@ -1235,6 +1239,7 @@ async function refresh() {
     // twitched in rhythm with the poll. A chip that reports a steady state
     // must not itself be unsteady.
     let chipText, chipCls, pulseMs = 0, chipWhy = '', chipKind = 'off';
+    let relaySnapshot = null;
     if (PROTOCOL) {
       const lan = status.lan;
       chipText = lan.listening ? t('ui.chip.lan', { port: lan.port, peers: lan.peers })
@@ -1255,6 +1260,7 @@ async function refresh() {
       // instead of the largest one.
       try {
         const rs = await api('/api/relay/status');
+        relaySnapshot = rs;
         // Release (Media Presence): which spaces still have frames the
         // transport could not confirm handed over. An OWN media card in a
         // held space keeps a faintly living surface; the moment the hold
@@ -1276,7 +1282,9 @@ async function refresh() {
           // text: null means "keep what you had, but carry my reason" —
           // the relay is unwell and something else is already named.
           if (d.text) {
-            chipText = d.text; chipCls = d.cls; chipKind = d.kind;
+            chipText = d.text === 'relay' ? t('ui.set.tab.relay')
+              : d.text === 'relay · issue' ? t('term.relayError') : d.text;
+            chipCls = d.cls; chipKind = d.kind;
             pulseMs = d.pulseMs || pulseMs;
           }
           chipWhy = d.why || chipWhy;
@@ -1344,17 +1352,18 @@ async function refresh() {
     // The sidebar is the Navigator's (NAV-1). It reconciles rather than
     // rebuilding, so a poll never costs somebody their search text, their
     // scroll position, an expanded group or a drag in progress.
-    NAV.render(spacesCache, current);
+    await Promise.all([PLACE.ready(), TERMINAL.ready]);
     // Selection policy stays here: it belongs to the shell, not to the
     // panel that draws the choices.
     // WHERE THE PERSON WAS, not the first row of the list: the app reopens on
     // the place it was closed in (PLACE, below) when that place still exists.
     if (!current && spacesCache.length) {
-      await PLACE.ready();   // the node's copy — see PLACE: a phone has no other
       const last = PLACE.lastSpace();
       current = (last && spacesCache.some(sp => sp.id === last)) ? last : spacesCache[0].id;
     }
-    if (current) await refreshSpace();
+    TERMINAL.update(relaySnapshot);
+    NAV.render(spacesCache, TERMINAL.inRoom() ? current : null);
+    if (current && TERMINAL.inRoom()) await refreshSpace();
   } catch (e) {
     if (String(e.message || e).includes('token')) {
       // No valid session token in the URL: stop polling instead of filling
@@ -1875,7 +1884,7 @@ function isPanelFolded(which) {
   const saved = localStorage.getItem(PANEL_KEYS[which]);
   if (saved === '1') return true;
   if (saved === '0') return false;
-  return false;
+  return window.matchMedia('(max-width: 860px)').matches;
 }
 
 function setPanel(which, folded) {
@@ -2014,30 +2023,7 @@ if (typeof window !== 'undefined') {
     });
   });
 
-  // THE KEYBOARD MOVES THE FLOOR. When it opens, the visual viewport shrinks
-  // and whatever was at the bottom of the log is now behind it — so if the
-  // conversation was at the bottom, it goes back to the bottom. Without this
-  // a person taps to reply and the message they are replying to disappears.
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', () => {
-      const log = document.getElementById('log');
-      if (!log) return;
-      const nearBottom = log.scrollTop + log.clientHeight >= log.scrollHeight - 120;
-      if (nearBottom) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
-    });
-  }
   window.matchMedia(COMPACT).addEventListener('change', placeNavExtras);
-
-  // A PLACEHOLDER THAT IS CUT MID-WORD IS WORSE THAN A SHORT ONE. At 360 dp
-  // the composer's field is 129 px and "write into the space…" ends at
-  // "write into the s". The hint gives ground, because it is a hint.
-  const shortenHint = () => {
-    const el = document.getElementById('text');
-    if (!el) return;
-    el.placeholder = compactScreen() ? t('conv.write_short') : t('conv.write');
-  };
-  document.addEventListener('DOMContentLoaded', shortenHint);
-  window.matchMedia(COMPACT).addEventListener('change', shortenHint);
 
   window.addEventListener('popstate', () => { compactPane = null; applyPanels(); });
   // The scrim is drawn by #content itself, so the tap arrives here. Capture,
@@ -2120,6 +2106,7 @@ function convMoreToggle(ev, btn) {
 function toggleMembers() { togglePanel('info'); }
 
 async function refreshSpace() {
+  if (!TERMINAL.inRoom()) return;
   const spaceId = current;
   const sp = currentSpace();
   const char = sp?.character;
@@ -2205,7 +2192,7 @@ async function refreshSpace() {
   await RES.load(current); // palette must exist before rows render
   if (spaceId !== current) return;
   const entries = await fetchEntries(spaceId);
-  if (spaceId !== current) return;
+  if (spaceId !== current || !TERMINAL.inRoom()) return;
   const log = document.getElementById('log');
   // NEVER ASK THE PREVIOUS ROOM WHETHER TO STICK. On a switch this read the
   // scroll position of the log that was still showing the OLD space — so
@@ -2222,6 +2209,7 @@ async function refreshSpace() {
   // true — so nothing repainted until the first message forced it.
   const switched = seenSpace !== current;
   if (switched) {
+    switchChatDraft(seenSpace, current);
     seenSpace = current; seenEntries = new Set(); hereMembers = new Set();
     hereFirstLook = true;
     feedSig = []; feedContentSig = []; feedResCounts = new Map();
@@ -2229,28 +2217,14 @@ async function refreshSpace() {
     // room where it was never posted.
     presenceForget();
     RES.refresh(current);
-    if (typeof mentionsReset === 'function') {
-      mentionsReset();
-      mentionsLoadMembers(current);
-    }
-    if (typeof objrefsReset === 'function') {
-      objrefsReset();
-      objrefsLoadObjects(current);
-    }
+    mentionsLoadMembers(current);
+    objrefsLoadObjects(current);
     if (typeof OUTBOX !== 'undefined') OUTBOX.paint();
-    // Tell the node which room is open: QuietRank stays quiet about the one
-    // you are already reading.
-    api('/api/attention/viewing', { method: 'POST', body: JSON.stringify({ space: current }) })
-      .catch(() => {});
-    // And tell the HOST, where there is one. Same fact, different consumer:
-    // the node ranks attention with it, an Android host stops posting
-    // notifications about the conversation on the screen.
-    if (typeof HOST !== 'undefined') HOST.visibleSpace(current);
     // The landing view is the space's own (SP-1, ADR-029): central=objects
     // opens on Objects, everything else opens on chat. This is the ONE
     // place a space switch decides the view, so mode cannot fight it.
-    const home = char?.central === 'objects' ? 'objects' : 'chat';
-    if (typeof pubView !== 'undefined' && pubView !== home) switchView(home);
+    const home = TERMINAL.landing(char?.central === 'objects' ? 'objects' : 'chat');
+    if (pubView !== home || home !== 'chat') switchView(home, false);
   }
   // Incremental feed render, four paths: (1) nothing changed → nothing
   // re-renders (a playing <video>/<audio> is never torn down); (2) appended
@@ -2305,8 +2279,7 @@ async function refreshSpace() {
     if (!node) return false;
     const prevA = (feedSig[i] || '').split('|')[1] || '';
     if (aSig[i] !== prevA) {
-      const grouped = i > 0 && entries[i - 1].author === e.author &&
-        entries[i - 1].produced_by === e.produced_by;
+      const grouped = TALK.grouped(entries[i - 1], e);
       const tmp = document.createElement('div');
       renderEntry(tmp, e, false, grouped);
       const fresh = tmp.firstElementChild;
@@ -2333,7 +2306,7 @@ async function refreshSpace() {
       for (let i = feedContentSig.length; i < entries.length; i++) {
         const e = entries[i];
         if (e.id) seenEntries.add(e.id);
-        const grouped = prev && prev.author === e.author && prev.produced_by === e.produced_by;
+        const grouped = TALK.grouped(prev, e);
         renderEntryTiled(log, e, true, grouped, prev);
         prev = e;
       }
@@ -2347,7 +2320,7 @@ async function refreshSpace() {
       for (let i = feedSig.length; i < entries.length; i++) {
         const e = entries[i];
         if (e.id) seenEntries.add(e.id);
-        const grouped = prev && prev.author === e.author && prev.produced_by === e.produced_by;
+        const grouped = TALK.grouped(prev, e);
         renderEntryTiled(log, e, true, grouped, prev);
         prev = e;
       }
@@ -2356,7 +2329,7 @@ async function refreshSpace() {
       for (const e of entries) {
         const fresh = !firstPaint && e.id && !seenEntries.has(e.id);
         if (e.id) seenEntries.add(e.id);
-        const grouped = prev && prev.author === e.author && prev.produced_by === e.produced_by;
+        const grouped = TALK.grouped(prev, e);
         renderEntryTiled(log, e, fresh, grouped, prev);
         prev = e;
       }
@@ -2365,11 +2338,13 @@ async function refreshSpace() {
     if (entering) PLACE.restore(log, current);
     else if (stick) log.scrollTop = log.scrollHeight;
   }
+  TERMINAL.rendered(spaceId);
+  if (!unchanged) TALK.feed();
   // THE MESSAGES ARE ON THE SCREEN — now the notification may come down. Said
   // here rather than when the space was selected: selecting starts a fetch
   // that may never return, and taking a notification down for messages that
   // never rendered loses it for something nobody saw.
-  if (typeof HOST !== 'undefined') HOST.read(current);
+  if (TERMINAL.visibleChat()) HOST.read(current);
   // The delta baseline for the NEXT tick — updated on every path, including
   // rebuilds. A rebuild never fires arrivals (no patchRow ran), but it must
   // still move the baseline forward or the next quiet tick would replay the
@@ -2400,6 +2375,8 @@ async function refreshSpace() {
   // Volatile fields (last frame time) stay OUT of the redraw signature.
   const usbSig = [usbSt.armed, usbSt.port, usbSt.space, usbSt.state,
     usbSt.instrument_id, usbSt.last_error, usbPorts];
+  const instrCards = members.filter(m => m.kind === 'sensor' || m.kind === 'actuator');
+  INSTRUMENTS.update(spaceId, instrCards, st.observations || {}, usbStand);
   // Our own card is the source of truth for the composer's presence button,
   // including on a tab that has only just opened.
   presenceAdopt(members);
@@ -2426,7 +2403,6 @@ async function refreshSpace() {
   // subject of the space but not a person — it renders once, in the
   // Instruments section, never in the member list.
   const people = members.filter(m => m.kind !== 'sensor' && m.kind !== 'actuator');
-  const instrCards = members.filter(m => m.kind === 'sensor' || m.kind === 'actuator');
   const mbox = document.getElementById('members');
   mbox.innerHTML = '';
   // the relic: grown from shared life, identical on every replica.
@@ -2568,98 +2544,27 @@ async function refreshSpace() {
         else openInstruments.add(iid);
         refreshSpace();
       };
-      // Detach the instrument from the space. Two taps, not a dialog —
-      // the first turns the button into a question, and doing nothing for
-      // a moment withdraws it. A live board detached by mistake re-enrolls
-      // on the stand's next invite, so the honest cost is small. Always
-      // visible: a ghost row from a re-minted identity is the owner's to
-      // end, and hiding the verb behind Protocol view left them stuck.
-      {
-        const rm = document.createElement('button');
-        rm.className = 'btn-plain member-knock';
-        rm.textContent = t('instr.remove');
-        let armed = false, disarm = null;
-        rm.onclick = async (e) => {
-          e.stopPropagation();
-          if (!armed) {
-            armed = true;
-            rm.textContent = t('instr.remove.sure');
-            disarm = setTimeout(() => { armed = false; rm.textContent = t('instr.remove'); }, 3000);
-            return;
-          }
-          clearTimeout(disarm);
-          try {
-            await api(`/api/spaces/${current}/instruments/${iid}`, { method: 'DELETE' });
-          } catch (err) {
-            // Silence is the one answer a verb must never give.
-            rm.textContent = String(err.message || err);
-            armed = false;
-            return;
-          }
-          lastPanelSig = ''; refreshSpace();
-        };
-        d.appendChild(rm);
+      if (open) {
+        const manage = document.createElement('button');
+        manage.className = 'btn-plain';
+        manage.textContent = t('term.instruments');
+        manage.onclick = e => { e.stopPropagation(); TERMINAL.open('instruments'); };
+        d.append(manage);
       }
       mbox.appendChild(d);
     }
   }
 
-  // ---- Resident USB stand (QI-M4): the socket beside the panel ----
-  //
-  // The CLI dev stand moved into the node; this row is its only face.
-  // Honest by construction: a listed plug is an OFFER, never a claim —
-  // only enrollment (the board speaking) makes an instrument card above.
+  // Show the stand here, but choose the port and change bindings in one place.
   if (usbSt.armed || usbPorts.length) {
-    if (!instrCards.length) {
-      const ih = document.createElement('h3');
-      ih.textContent = t('instr.title');
-      mbox.appendChild(ih);
-    }
-    const u = document.createElement('div');
+    const u = document.createElement('button');
     u.className = 'member instr usb';
-    if (usbSt.armed) {
-      const portName = (usbSt.port || '').split('/').pop();
-      const here = usbSt.space === current;
-      const stateWord = usbSt.state === 'listening'
-        ? t('instr.usb.listening') : t('instr.usb.waiting');
-      let inner = `<div class="mhead"><span class="mname">USB · ${esc(portName)}</span></div>` +
-        `<div class="pres ${usbSt.state === 'listening' ? 'current' : 'stale'}">` +
-        `${usbSt.state === 'listening' ? '●' : '○'} ${esc(here ? stateWord : t('instr.usb.elsewhere'))}</div>`;
-      // The stand's last complaint is protocol detail, not panel weather.
-      if (usbSt.last_error && PROTOCOL)
-        inner += `<div class="caps">${esc(usbSt.last_error)}</div>`;
-      u.innerHTML = inner;
-      if (!here) {
-        const rebind = document.createElement('button');
-        rebind.className = 'btn-plain';
-        rebind.textContent = t('instr.usb.rebind');
-        rebind.onclick = async () => {
-          await api(`/api/spaces/${current}/instruments/serial`,
-            { method: 'POST', body: JSON.stringify({ port: usbSt.port }) });
-          lastPanelSig = ''; refreshSpace();
-        };
-        u.appendChild(rebind);
-      }
-      const off = document.createElement('button');
-      off.className = 'btn-plain';
-      off.textContent = t('instr.usb.detach');
-      off.onclick = async () => {
-        await api('/api/instruments/serial', { method: 'DELETE' });
-        lastPanelSig = ''; refreshSpace();
-      };
-      u.appendChild(off);
-    } else {
-      const b = document.createElement('button');
-      b.className = 'btn-plain';
-      b.textContent = t('instr.usb.connect') + ' · ' + usbPorts[0].split('/').pop();
-      b.onclick = async () => {
-        await api(`/api/spaces/${current}/instruments/serial`,
-          { method: 'POST', body: JSON.stringify({ port: usbPorts[0] }) });
-        lastPanelSig = ''; refreshSpace();
-      };
-      u.appendChild(b);
-    }
-    mbox.appendChild(u);
+    const label = !usbSt.armed ? 'connect' : usbSt.space !== current ? 'elsewhere'
+      : usbSt.state === 'listening' ? 'listening' : 'waiting';
+    u.innerHTML = '<span class="mname">' + esc(t('term.instruments')) + ' · USB</span>' +
+      '<div class="pres">' + esc(t('instr.usb.' + label)) + '</div>';
+    u.onclick = () => TERMINAL.open('instruments');
+    mbox.append(u);
   }
 
   // SR-0: the Radio section and the PTT composer — only where a host
@@ -2853,15 +2758,54 @@ function presenceSummary(members) {
 // replyTarget holds what the composer is answering, if anything. A reply is
 // a real structural edge (reply_to on the signed message), not a quote
 // pasted into the text.
-let replyTarget = null; // { id, author, name }
+let replyTarget = null; // { id, author, name, excerpt } -- excerpt stays local
+
+// Keep unsent text and structural references together, in memory only.
+// Switching a workspace within the same room never moves the composer.
+const roomDrafts = new Map();
+function switchChatDraft(from, to) {
+  const box = document.getElementById('text');
+  if (from && (box.value || replyTarget || MENTION.staged.size || OBJREF.staged.size)) {
+    roomDrafts.set(from, {
+      text: box.value, reply: replyTarget, cursor: [box.selectionStart, box.selectionEnd],
+      mentions: new Map(MENTION.staged), implicit: new Set(MENTION.implicit),
+      objects: new Map(OBJREF.staged),
+    });
+  }
+  for (const id of roomDrafts.keys()) {
+    if (!spacesCache.some(sp => sp.id === id)) roomDrafts.delete(id);
+  }
+  const saved = roomDrafts.get(to);
+  roomDrafts.delete(to);
+  LINKS.reset();
+  mentionsReset();
+  objrefsReset();
+  replyTarget = saved?.reply || null;
+  box.value = saved?.text || '';
+  if (saved) {
+    MENTION.staged = saved.mentions;
+    MENTION.implicit = saved.implicit;
+    OBJREF.staged = saved.objects;
+    box.setSelectionRange(...saved.cursor);
+    mentionsRenderChips();
+    objrefsRenderChips();
+  }
+  renderReplyBar();
+  growComposer(box);
+  NAV.repaint();
+}
 
 // startReply aims the composer at a message and stages its author as a
 // mention, so answering someone always reaches them.
 function startReply(e) {
+  if (currentSpace()?.can_write === false || currentSpace()?.frozen) return;
+  if (replyTarget) cancelReply();
+  const src = TALK.row(e.id);
   replyTarget = {
     id: e.id,
     author: e.author_full || e.author,
     name: e.author_name || t('conv.member'),
+    excerpt: (src ? replyExcerpt(src) : e.text || '').slice(0, 150),
   };
   if (typeof mentionsStage === 'function' && replyTarget.author) {
     mentionsStage(replyTarget.author, replyTarget.name);
@@ -2890,15 +2834,29 @@ function renderReplyBar() {
   }
   bar.style.display = '';
   bar.innerHTML = '';
-  const label = document.createElement('span');
+  const label = document.createElement('button');
+  label.type = 'button';
   label.className = 'reply-to';
-  label.textContent = '↩ ' + t('conv.replying_to', { name: replyTarget.name });
-  bar.appendChild(label);
+  label.title = t('conv.replyTo');
+  // A quoted URL is text here, not a second click target inside the button.
+  const who = document.createElement('span');
+  who.className = 'reply-who';
+  who.textContent = t('conv.replying_to', { name: replyTarget.name });
+  label.append(who);
+  if (replyTarget.excerpt) {
+    const line = document.createElement('span');
+    line.className = 'reply-text';
+    line.textContent = replyTarget.excerpt;
+    label.append(line);
+  }
+  label.onclick = () => TALK.jump(replyTarget.id);
+  bar.append(TALK.icon('reply'), label);
   const x = document.createElement('button');
   x.type = 'button';
   x.className = 'reply-cancel';
-  x.textContent = '✕';
+  x.append(TALK.icon('x'));
   x.title = t('conv.cancel_reply');
+  x.setAttribute('aria-label', x.title);
   x.onclick = cancelReply;
   bar.appendChild(x);
 }
@@ -2943,7 +2901,7 @@ function growComposer(el) {
 async function say(e) {
   e.preventDefault();
   const inp = document.getElementById('text');
-  if (!inp.value.trim() || !current) return false;
+  if (!inp.value.trim() || !current || seenSpace !== current || !TERMINAL.inRoom() || pubView !== 'chat') return false;
   if (inp.value.length > MAX_MESSAGE_CHARS) {
     alert(t('conv.too_long', { n: inp.value.length, max: MAX_MESSAGE_CHARS }));
     return false;
@@ -3209,7 +3167,7 @@ function presenceRender() {
   const left = presenceUntil - Math.floor(Date.now() / 1000);
   if (left <= 0) {
     presenceUntil = 0;
-    label.textContent = 'presence…';
+    label.textContent = t('presence.pick');
     picker.classList.remove('live');
     if (presenceTimer) { clearInterval(presenceTimer); presenceTimer = null; }
     return;
@@ -4042,29 +4000,14 @@ function renderEntry(log, e, fresh, grouped) {
   meta.textContent = (own ? t('conv.you') : authorLabel(e)) +
     (e.revised ? ' · ' + t('conv.edited') : '') + (PROTOCOL ? ' · ' + e.kind : '');
   who.appendChild(meta);
-  // Somebody else's time rides the head line. OURS STAYS IN THE BUBBLE: that
-  // stamp is where the delivery mark lives, and it has to be there on a
-  // grouped row too, where there is no head line at all.
-  const headTime = !own && !grouped && !!e.created_at;
-  if (headTime) {
-    const at = new Date(e.created_at * 1000);
-    const tm = document.createElement('time');
-    tm.className = 'who-time';
-    tm.textContent = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    tm.title = at.toLocaleString();
-    who.appendChild(tm);
-  }
   d.appendChild(who);
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
-  // The time, in the corner every messenger taught people to look at.
-  // Absolute HH:MM rather than "20h ago": this feed repaints only when
-  // content changes, and a relative stamp that never re-renders is a
-  // stopped clock wearing a live face. The full date rides the hover.
-  if (e.created_at && !headTime) {
-    const stamp = document.createElement('span');
-    stamp.className = 'stamp';
+  // Only a follow-on without a speaker line needs a separate time column.
+  if (e.created_at) {
+    const stamp = document.createElement('time');
+    stamp.className = grouped ? 'stamp' : 'who-time';
     const d = new Date(e.created_at * 1000);
     let stampText = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     let stampTitle = d.toLocaleString();
@@ -4080,8 +4023,10 @@ function renderEntry(log, e, fresh, grouped) {
     }
     stamp.textContent = stampText;
     stamp.title = stampTitle;
-    bubble.appendChild(stamp);
-    bubble.classList.add('stamped');
+    if (grouped) {
+      bubble.appendChild(stamp);
+      bubble.classList.add('stamped');
+    } else who.appendChild(stamp);
   }
   // WHAT CAME FROM OUTSIDE SAYS SO, IN THE GATEWAY'S OWN VOICE (TR-0).
   // The API attaches `external` only under imported authorship — the
@@ -4140,11 +4085,7 @@ function renderEntry(log, e, fresh, grouped) {
         q.appendChild(line);
       }
       // Going to the original is the whole point of showing it.
-      q.addEventListener('click', () => {
-        src.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        src.classList.add('flash');
-        setTimeout(() => src.classList.remove('flash'), 1200);
-      });
+      q.addEventListener('click', () => TALK.jump(e.reply_to));
     }
     bubble.appendChild(q);
   }
@@ -4167,45 +4108,65 @@ function renderEntry(log, e, fresh, grouped) {
   // a title and an aria-label.
   const acts = document.createElement('span');
   acts.className = 'mk';
+  acts.setAttribute('role', 'group');
+  acts.setAttribute('aria-label', t('talk.actions'));
+  d.tabIndex = 0;
   const act = (cls, mark, label, fn) => {
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'mk-act' + (cls ? ' ' + cls : '');
-    el.textContent = mark;
+    el.append(TALK.icon(mark));
     el.title = label;
     el.setAttribute('aria-label', label);
-    el.onclick = (ev) => { ev.stopPropagation(); fn(el); };
+    el.onclick = (ev) => {
+      ev.stopPropagation();
+      fn(el);
+      if (!el.classList.contains('react-act')) d.classList.remove('acting');
+    };
     acts.appendChild(el);
     return el;
   };
   if (typeof openResPicker === 'function' && currentSpace()?.can_write !== false) {
-    act('react-act', '✧', t('res.resonate'),
+    act('react-act', 'smile', t('res.resonate'),
       (el) => openResPicker(e.id, el, e.resonance));
   }
   // Reply: a real structural edge on the signed message, and it addresses
   // the author so the answer actually reaches them.
-  if (!own) act('reply-act', '↩', t('conv.reply') + ' — ' + t('conv.reply_hint'), () => startReply(e));
+  if (!own && !currentSpace()?.frozen && currentSpace()?.can_write !== false) {
+    act('reply-act', 'reply', t('conv.reply') + ' — ' + t('conv.reply_hint'), () => startReply(e));
+  }
+  if (e.text) act('copy-act', 'copy', t('talk.copy'), async el => {
+    const ok = await copyText(e.text);
+    el.replaceChildren(TALK.icon(ok ? 'check' : 'x'));
+    el.title = t(ok ? 'talk.copied' : 'talk.copyFailed');
+    el.setAttribute('aria-label', el.title);
+    setTimeout(() => {
+      el.replaceChildren(TALK.icon('copy'));
+      el.title = t('talk.copy');
+      el.setAttribute('aria-label', el.title);
+    }, 1400);
+  });
   // Forward. Hidden where the node would refuse anyway, so the affordance
   // never promises something the gates will take back: a space that keeps
   // its past to itself, and kinds this build cannot quote yet.
   const sp = currentSpace();
   const SHAREABLE_KINDS = ['text', 'link'];
   if (sp && sp.character?.memory !== 'private_history' && SHAREABLE_KINDS.includes(e.kind)) {
-    act('forward-act', '→', t('conv.forward'), () => forwardEntry(e));
+    act('forward-act', 'forward', t('conv.forward'), () => forwardEntry(e));
   }
   // Keep in space (LR-1): kept state comes from the API, never guessed.
   // "QuietRank should have caught this" — the recall side of feedback.
   // Without it the layer could only ever learn to go quiet.
   if (!own && typeof qrNotice === 'function') {
-    act('notice-act', '◎', t('conv.notice') + ' — ' + t('conv.notice_hint'), async (el) => {
+    act('notice-act', 'bell', t('conv.notice') + ' — ' + t('conv.notice_hint'), async (el) => {
       await qrNotice(e.id);
       el.classList.add('done');
       el.title = t('conv.noticed');
     });
   }
-  act('keep-act' + (e.kept ? ' kept' : ''),
-    '✦' + (e.keep_count > 1 || (e.keep_count > 0 && !e.kept) ? '\u00a0' + e.keep_count : ''),
+  const keep = act('keep-act' + (e.kept ? ' kept' : ''), 'bookmark',
     e.kept ? t('conv.unkeep') : t('conv.keep'), () => keepToggle(e));
+  if (e.keep_count > 1 || (e.keep_count > 0 && !e.kept)) keep.append(String(e.keep_count));
   bubble.appendChild(acts);
   // WHY THIS HAS NOT GONE, when it has not.
   //
@@ -6472,13 +6433,9 @@ applyPanels();
 // otherwise — the media query is consulted, not obeyed.
 window.matchMedia(COMPACT).addEventListener('change', applyPanels);
 NAV.mount(document.getElementById('nav'));
-NAV.onOpen = (id) => {
+NAV.onOpen = (id, view) => {
   PLACE.save(document.getElementById('log'), current);   // the room being left
-  current = id;
-  // On a phone the navigator IS the screen, and picking a space is the whole
-  // reason it was open — staying would make somebody close it by hand every
-  // single time.
-  if (compactScreen()) closePane();
+  TERMINAL.enter(id, view);
   refresh();
 };
 checkOnboarding();
@@ -6582,7 +6539,7 @@ const PLACE = (() => {
           for (const [id, r] of Object.entries(local.rooms || {})) {
             if (!rooms[id] || (r.at || 0) > (rooms[id].at || 0)) rooms[id] = r;
           }
-          mem = { last: local.last || p.last || '', rooms };
+          mem = { last: local.last || p.last || '', start: local.start || p.start, rooms };
         }
       } catch (_) { /* local copy stands */ }
     })();
@@ -6609,7 +6566,7 @@ const PLACE = (() => {
     push();
   };
   function save(log, space) {
-    if (!log || !space || seenSpace !== space) return;   // only what is really on screen
+    if (!log || !space || seenSpace !== space || !log.getClientRects().length) return;
     const m = load();
     m.last = space;
     const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
@@ -6623,7 +6580,9 @@ const PLACE = (() => {
     m.rooms[space] = { end: atEnd || !eid, eid, at: Date.now() };
     store();
   }
+  let stopRestore = () => {};
   function restore(log, space) {
+    stopRestore();
     const m = load();
     m.last = space; store();
     const pos = m.rooms[space];
@@ -6637,14 +6596,22 @@ const PLACE = (() => {
     // Previews decode and link cards unfold after the first paint; hold the
     // place through that, unless the person has already taken the wheel.
     let touched = false;
-    const stop = () => { touched = true; };
+    const stop = () => {
+      touched = true;
+      log.removeEventListener('wheel', stop);
+      log.removeEventListener('touchstart', stop);
+      log.removeEventListener('keydown', stop);
+    };
+    stopRestore = stop;
+    log.addEventListener('keydown', stop, { once: true });
     log.addEventListener('wheel', stop, { once: true, passive: true });
     log.addEventListener('touchstart', stop, { once: true, passive: true });
     for (const ms of [250, 900, 2000]) {
       setTimeout(() => { if (!touched && current === space) apply(); }, ms);
     }
   }
-  return { save, restore, ready, lastSpace: () => load().last || '' };
+  return { save, restore, ready, stopRestore: () => stopRestore(), lastSpace: () => load().last || '',
+    start: () => load().start, setStart(value) { load().start = value; store(); } };
 })();
 if (typeof document !== 'undefined') {
   document.addEventListener('DOMContentLoaded', () => {
@@ -6747,8 +6714,13 @@ function reorderPane(mbox) {
   if (chip) {
     const pres = sec.now.map(n => n.querySelector && n.querySelector('.pres')).filter(Boolean);
     chip.hidden = !pres.length;
+    chip.dataset.instruments = String(sec.now.some(n => n.classList.contains('instr')));
+    chip.dataset.i18nTitle = chip.dataset.instruments === 'true' ? 'term.instruments' : 'ui.convbar.space_info.title';
+    chip.title = t(chip.dataset.i18nTitle);
     if (pres.length) {
-      chip.textContent = pres[0].textContent + (pres.length > 1 ? ' +' + (pres.length - 1) : '');
+      const simulated = pres[0].parentElement.querySelector('.b-deterministic_bot');
+      chip.textContent = (simulated ? t('honesty.simulated') + ' · ' : '') +
+        pres[0].textContent + (pres.length > 1 ? ' +' + (pres.length - 1) : '');
       chip.classList.toggle('stale', pres.some(p => p.classList.contains('stale')));
     }
   }

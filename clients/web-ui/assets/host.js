@@ -231,12 +231,14 @@ window.quietOpen = function quietOpen(target) {
     // allowed to fail: a message may have been revised away, or be older than
     // what this device holds, and landing in the right conversation is still
     // the right answer.
-    current = spaceId;
+    if (typeof TERMINAL !== 'undefined') TERMINAL.enter(spaceId, target.object_id ? 'objects' : 'chat');
+    else current = spaceId;
     refresh().then(() => {
+      if (current !== spaceId || (typeof TERMINAL !== 'undefined' && !TERMINAL.inRoom())) return;
       // An object deep link (SP-1): land on the object card. The QR on a
       // machine is this line — {space_id, object_id}.
       if (target.object_id && typeof openObject === 'function') {
-        switchView('objects');
+        if (typeof pubView === 'undefined' || pubView !== 'objects') switchView('objects');
         openObject(target.object_id);
         return;
       }
@@ -256,6 +258,7 @@ window.quietOpen = function quietOpen(target) {
 // notifications for whichever conversation was open when it was put away.
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
+    if (typeof TERMINAL !== 'undefined') return TERMINAL.syncAttention();
     if (document.visibilityState === 'visible') {
       if (typeof current === 'string' && current) HOST.visibleSpace(current);
     } else {

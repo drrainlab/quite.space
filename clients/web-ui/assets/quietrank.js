@@ -236,8 +236,7 @@ function qrReasonLabel(r) {
 // ---- actions ----
 
 async function qrOpenSource(s) {
-  closeSignals();
-  current = s.space;
+  TERMINAL.enter(s.space, 'chat');
   await refresh();
   await refreshSpace();
   // Mark read once the person actually goes there.

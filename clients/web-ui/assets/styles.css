@@ -153,6 +153,42 @@
   }
 
   * { box-sizing: border-box; margin: 0; }
+
+  /* A narrow trace of the room colour, with a wider native drag target.
+     Leave touch overlays and forced-colour scrollbars to the system. */
+  @media (hover: hover) and (forced-colors: none) {
+    @supports selector(::-webkit-scrollbar) {
+      #sidebar { --nav-scroll-gutter: 12px; }
+      ::-webkit-scrollbar {
+        width: 12px; height: 12px; background: transparent;
+      }
+      ::-webkit-scrollbar-track, ::-webkit-scrollbar-track-piece,
+      ::-webkit-scrollbar-corner { background: transparent; }
+      ::-webkit-scrollbar-thumb {
+        min-height: 36px; min-width: 36px;
+        border: 4px solid transparent; border-radius: 12px;
+        background: var(--muted) padding-box;
+        background: linear-gradient(180deg,
+          color-mix(in srgb, var(--acc) 20%, transparent),
+          color-mix(in srgb, var(--acc) 52%, transparent) 38%,
+          color-mix(in srgb, var(--acc2, var(--accent)) 72%, transparent) 50%,
+          color-mix(in srgb, var(--acc2, var(--accent)) 50%, transparent) 62%,
+          color-mix(in srgb, var(--acc2, var(--accent)) 18%, transparent)) padding-box;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        border-width: 3px;
+        background: color-mix(in srgb, var(--acc) 78%, transparent) padding-box;
+      }
+      ::-webkit-scrollbar-thumb:active { background: var(--acc) padding-box; }
+      /* The outer 5px of the list belong to #navResizer. */
+      #sidebar::-webkit-scrollbar-thumb:vertical { border-left-width: 2px; border-right-width: 6px; }
+      #sidebar::-webkit-scrollbar-thumb:vertical:hover { border-left-width: 1px; border-right-width: 5px; }
+    }
+    @supports not selector(::-webkit-scrollbar) {
+      :where(main, dialog) { scrollbar-color: var(--muted) transparent; }
+      :where(#sidebar, #members, #content > *, dialog) { scrollbar-width: thin; }
+    }
+  }
   /* THE hidden ATTRIBUTE HAS TO WIN. The browser's own rule for it is
      `display: none` at the weakest possible specificity, so ANY class that
      sets a display beats it — and then an element the code believes it has
@@ -343,7 +379,7 @@
   }
   /* The contents keep their width while the column shuts around them, so
      nothing inside re-wraps on the way out. */
-  #sidebar > * { min-width: var(--w-nav); }
+  #sidebar > * { min-width: calc(var(--w-nav) - var(--nav-scroll-gutter, 0px)); }
   #members > * { min-width: var(--w-info); }
   .panel-toggle { font-size: 15px; line-height: 1; }
   body.fold-nav #tglNav { opacity: .5; }

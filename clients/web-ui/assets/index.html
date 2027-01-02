@@ -6,6 +6,8 @@
 <title>quite.space</title>
 <link rel="icon" type="image/png" href="brand-glyph.png">
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="terminal.css">
+<link rel="stylesheet" href="talk.css">
 </head>
 <body>
 <header class="glass">
@@ -15,7 +17,12 @@
   <button class="icon-btn panel-toggle" id="tglNav" data-on-click="0"
     title="Spaces" data-i18n-title="ui.header.spaces_toggle" aria-label="Show or hide the list of spaces" data-i18n-aria="ui.header.spaces_toggle.aria"
     aria-controls="sidebar" aria-expanded="true"><svg class="nav-mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 4.2h10.8M2.6 8h10.8M2.6 11.8h10.8"/></svg></button>
-  <b class="brand"><img src="brand-glyph.png" alt="quite.space" class="brand-mark"></b>
+  <button id="termSwitch" type="button" aria-haspopup="dialog" aria-controls="dlgTerminal"
+          data-i18n-title="term.switch" aria-labelledby="termTitle termCurrent">
+    <b class="brand"><img src="brand-glyph.png" alt="quite.space" class="brand-mark"></b>
+    <span id="termCurrent" data-i18n="term.talk">Talk</span>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+  </button>
   <span id="conn" class="conn-chip off" data-on-click="1" tabindex="0"
     role="button" aria-label="Connection details" data-i18n-aria="ui.header.conn.aria"><span id="connMark" class="conn-mark" aria-hidden="true"></span><span id="connText">Not connected</span><span class="dot"></span></span>
   <!-- The four ways in live in the header: they belong to the app, not to
@@ -60,7 +67,7 @@
        grid's flow on purpose — it sits ON the boundary, it is not a column. -->
   <div id="navResizer" role="separator" aria-orientation="vertical" tabindex="0"
        aria-label="Resize the list of spaces" data-i18n-aria="ui.nav.resize.aria"></div>
-  <div id="content">
+  <div id="content" data-view="chat">
     <!-- TWO STOREYS, because they answer two different questions.
          The first is identity: what this place is, who may read it, and
          the acts that belong to the SPACE. The second is the space's own
@@ -72,10 +79,14 @@
       <div class="convbar-id">
         <span id="convIcon" class="conv-icon" aria-hidden="true" data-on-click="274"></span>
         <span id="convMode" class="conv-mode"></span>
-        <span id="convTitle"></span>
-        <span id="convSub" class="conv-sub" role="button" tabindex="0" data-on-click="274" title="Space info" data-i18n-title="ui.convbar.space_info.title"></span>
+        <div class="conv-caption">
+          <span id="convTitle"></span>
+          <span id="convSub" class="conv-sub" role="button" tabindex="0" data-on-click="274" title="Space info" data-i18n-title="ui.convbar.space_info.title"></span>
+        </div>
         <span id="visBadge" class="vis-badge" style="display:none"></span>
         <button type="button" id="nowChip" class="now-chip" hidden data-on-click="274" title="Space info" data-i18n-title="ui.convbar.space_info.title"></button>
+        <button id="talkFindBtn" class="talk-tool" type="button" aria-expanded="false" aria-controls="talkFind" data-i18n-title="talk.find" data-i18n-aria="talk.find"><svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8" /> <path d="m21 21-4.3-4.3" /></svg></button>
+        <button id="talkViewsBtn" class="talk-tool" type="button" aria-expanded="false" aria-controls="viewSwitch" data-i18n-title="talk.views" data-i18n-aria="talk.views"><svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1" /> <rect width="7" height="7" x="14" y="3" rx="1" /> <rect width="7" height="7" x="14" y="14" rx="1" /> <rect width="7" height="7" x="3" y="14" rx="1" /></svg></button>
         <span style="flex:1"></span>
       <!-- MARKS, NOT EMOJI. A colour emoji next to the thin ⓘ read as a
            sticker stuck on the bar: its own palette, its own weight, its own
@@ -171,6 +182,14 @@
         <button id="viewPrimary" class="btn-tinted" style="display:none"></button>
       </div>
     </div>
+    <div id="talkFind" role="search" hidden>
+      <input id="talkNeedle" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search"
+             data-i18n-ph="talk.find" data-i18n-aria="talk.find" aria-controls="log">
+      <span id="talkCount" role="status"></span>
+      <button id="talkPrev" class="talk-tool" type="button" data-i18n-title="talk.prev" data-i18n-aria="talk.prev"><svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6" /></svg></button>
+      <button id="talkNext" class="talk-tool" type="button" data-i18n-title="talk.next" data-i18n-aria="talk.next"><svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg></button>
+      <button id="talkClose" class="talk-tool" type="button" data-i18n-title="talk.close" data-i18n-aria="talk.close"><svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg></button>
+    </div>
     <div id="persona"></div>
     <div id="honesty"></div>
     <div id="cards"></div>
@@ -181,13 +200,26 @@
     <div id="shelf" style="display:none"></div>
     <div id="objects" style="display:none"></div>
     <div id="field" style="display:none"></div>
+    <section id="instruments" style="display:none" aria-labelledby="qiTitle">
+      <div class="qi-desk">
+        <h2 id="qiTitle" data-i18n="term.instruments">Instruments</h2>
+        <div id="qiReadings"></div>
+        <div id="qiUsb"></div>
+        <p id="qiError" role="status"></p>
+      </div>
+    </section>
     <!-- UI-1: the library views — the same log, read as a shelf of
          files and a list of links. Nothing new is written for them. -->
     <div id="files" style="display:none"></div>
     <div id="links" style="display:none"></div>
     <!-- UX-2: Materials — posts, files, links in one place, filters inside. -->
     <div id="materials" style="display:none"></div>
-    <div id="log"></div>
+    <div id="log" tabindex="0" data-i18n-aria="term.talk"></div>
+    <div id="talkFloor">
+      <button id="talkLatest" type="button" data-i18n-aria="talk.latest" data-i18n-title="talk.latest" hidden>
+        <span></span><svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14" /> <path d="m19 12-7 7-7-7" /></svg>
+      </button>
+    </div>
     <div id="replyBar" style="display:none"></div>
     <!-- Where a question goes belongs beside the box you type it into,
          not in Settings and not above the title (AI-0). -->
@@ -204,10 +236,8 @@
     <div id="sendNote" class="send-note" hidden></div>
     <form id="composer" data-on-submit="19">
       <div id="attachWrap">
-        <button type="button" class="ic" data-on-click="20" title="attach" aria-label="Attach" data-i18n-title="ui.composer.attach.title">
-          <svg class="act-mark" viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M8 3.2v9.6M3.2 8h9.6"/>
-          </svg></button>
+        <button type="button" class="ic" data-on-click="20" title="attach" aria-label="Attach" data-i18n-title="ui.composer.attach.title" data-i18n-aria="ui.composer.attach.title">
+          <svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.234 20.252 21 12.3" /> <path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486" /></svg></button>
         <div id="attachMenu" class="attach-menu" style="display:none">
           <button type="button" data-on-click="21" data-i18n="ui.composer.attach.photo">
             <svg class="act-mark" viewBox="0 0 16 16" aria-hidden="true">
@@ -238,11 +268,7 @@
         </div>
       </div>
       <button type="button" class="ic" id="voiceBtn" data-on-click="25" title="record voice" data-i18n-title="ui.composer.voice.title" aria-label="Record voice message" data-i18n-aria="ui.composer.voice.aria">
-        <svg class="act-mark" viewBox="0 0 16 16" aria-hidden="true">
-          <path d="M8 1.9a1.9 1.9 0 0 1 1.9 1.9v3.2a1.9 1.9 0 0 1-3.8 0V3.8A1.9 1.9 0 0 1 8 1.9Z"/>
-          <path d="M3.9 7.4a4.1 4.1 0 0 0 8.2 0" opacity=".6"/>
-          <path d="M8 11.6v2.4" opacity=".6"/>
-        </svg></button>
+        <svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /> <path d="M19 10v2a7 7 0 0 1-14 0v-2" /> <line x1="12" x2="12" y1="19" y2="22" /></svg></button>
       <!-- A TEXTAREA, AND THAT IS A BUG FIX RATHER THAN A FEATURE. This was
            an <input>, which physically cannot hold a newline: multi-line
            text pasted into it arrived with its line breaks collapsed into
@@ -250,7 +276,7 @@
            paragraph and no block markdown could ever parse. rows=1 keeps it
            looking like the single line it used to be until there is a
            reason not to. -->
-      <textarea id="text" rows="1" placeholder="write into the space…"
+      <textarea id="text" rows="1" placeholder="Message" data-i18n-aria="talk.message"
              data-i18n-ph="ui.composer.input.ph" autocomplete="off"
              data-on-input="26"
              data-on-keydown="27"
@@ -263,13 +289,14 @@
                 aria-haspopup="menu" aria-expanded="false" aria-controls="presenceMenu"
                 title="presence (TTL 5 min)" data-i18n-title="ui.composer.presence.title"
                 data-on-click="29" data-on-keydown="30">
+          <svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.1 2.182a10 10 0 0 1 3.8 0" /> <path d="M13.9 21.818a10 10 0 0 1-3.8 0" /> <path d="M17.609 3.721a10 10 0 0 1 2.69 2.7" /> <path d="M2.182 13.9a10 10 0 0 1 0-3.8" /> <path d="M20.279 17.609a10 10 0 0 1-2.7 2.69" /> <path d="M21.818 10.1a10 10 0 0 1 0 3.8" /> <path d="M3.721 6.391a10 10 0 0 1 2.7-2.69" /> <path d="M6.391 20.279a10 10 0 0 1-2.69-2.7" /></svg>
           <span id="presenceLabel" data-i18n="presence.pick">presence…</span>
           <span class="picker-chev" aria-hidden="true"></span>
         </button>
         <div class="picker-menu" id="presenceMenu" role="menu"
              aria-labelledby="presenceBtn" hidden></div>
       </div>
-      <button type="submit" style="border:0" data-i18n="ui.composer.send">send</button>
+      <button type="submit" style="border:0" data-i18n-aria="ui.composer.send" data-i18n-title="ui.composer.send"><svg aria-hidden="true" class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7" /> <path d="M12 19V5" /></svg></button>
     </form>
     <!-- WHAT A RECORDING LOOKS LIKE WHILE IT IS HAPPENING. Before this the
          only sign was the mic button turning red, which on a phone is under
@@ -391,6 +418,27 @@
     </div>
     <div id="sigList"></div>
   </div>
+  <section id="networkScreen" class="term-screen" style="display:none" aria-labelledby="networkTitle">
+    <div class="term-canvas">
+      <div class="term-heading">
+        <h2 id="networkTitle" data-i18n="term.network">Network</h2>
+        <button id="netPolicy" class="btn-plain" type="button" data-i18n="term.policy">Connection settings</button>
+      </div>
+      <div class="net-hub">
+        <img src="brand-glyph.png" alt="">
+        <strong id="netHeadline"></strong>
+      </div>
+      <div id="netPaths"></div>
+    </div>
+  </section>
+  <section id="emptyScreen" class="term-screen" style="display:none">
+    <div class="term-canvas">
+      <img src="brand-glyph.png" alt="" class="brand-hero">
+      <h2 data-i18n="term.empty">Your first space</h2>
+      <button id="termCreate" class="btn-tinted" data-i18n="ui.ob.createSpace">Create a space</button>
+      <button id="termJoin" class="btn-plain" data-i18n="ui.ob.enterPass">Enter with a pass</button>
+    </div>
+  </section>
   <div id="members"></div>
 </main>
 
@@ -1744,6 +1792,45 @@
   <div id="readerBody" class="md reader-body"></div>
 </dialog>
 
+<dialog id="dlgTerminal" class="sheet" aria-labelledby="termTitle">
+  <div class="term-heading">
+    <h2 id="termTitle" data-i18n="term.switch">Workspaces</h2>
+    <button class="icon-btn" id="termClose" data-i18n-title="term.close" data-i18n-aria="term.close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+    </button>
+  </div>
+  <label class="term-search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+    <input type="search" id="termQuery" autocomplete="off" spellcheck="false"
+      data-i18n-ph="term.search" data-i18n-aria="term.search" aria-controls="termChoices">
+  </label>
+  <div id="termChoices">
+    <div id="termWorkspaces"></div>
+    <div id="termResults" hidden></div>
+  </div>
+  <div id="termFoot">
+    <button id="termSignals" type="button" data-i18n-title="ui.header.signals.title" data-i18n-aria="ui.sig.title">
+      <span data-i18n="ui.sig.title">Signals</span><span id="termSignalCount"></span>
+    </button>
+    <label for="termStart" data-i18n="term.start">On startup</label>
+    <select id="termStart"><option value="auto" data-i18n="term.auto">Automatic</option></select>
+  </div>
+</dialog>
+<!-- Lucide v0.468.0, same ISC license as spaceViewIcons above. -->
+<template id="talkIcons">
+  <svg aria-hidden="true" class="talk-icon" data-icon="reply" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7" /> <path d="M20 18v-2a4 4 0 0 0-4-4H4" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="forward" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7" /> <path d="M4 18v-2a4 4 0 0 1 4-4h12" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="bookmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="smile" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <path d="M8 14s1.5 2 4 2 4-2 4-2" /> <line x1="9" x2="9.01" y1="9" y2="9" /> <line x1="15" x2="15.01" y1="9" y2="9" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0" /> <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5" /> <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8" /> <path d="m21 21-4.3-4.3" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="folders" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 17a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3.9a2 2 0 0 1-1.69-.9l-.81-1.2a2 2 0 0 0-1.67-.9H8a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2Z" /> <path d="M2 8v11a2 2 0 0 0 2 2h14" /></svg>
+  <svg aria-hidden="true" class="talk-icon" data-icon="messages-square" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" /> <path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" /></svg>
+</template>
 <script src="i18n.js"></script>
 <script src="chime-dsp.js"></script>
 <script src="chime.js"></script>
@@ -1794,9 +1881,12 @@
 <script src="gateway.js"></script>
 <script src="radiomeet.js"></script>
 <script src="navigator.js"></script>
+<script src="talk.js"></script>
 <script src="preview.js"></script>
 <script src="catalog.js"></script>
 <script src="share.js"></script>
+<script src="instruments.js"></script>
+<script src="terminal.js"></script>
 <script src="app.js"></script>
 <script src="devices.js"></script>
 <script src="handlers.js"></script>

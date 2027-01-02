@@ -39,6 +39,8 @@ const NAV = (() => {
   /** @type {any[]} */
   let spaces = [];
   let currentId = '';
+  let folders = false;
+  let filter = 'all';
   // Interaction locks. While any of these is true a poll must not reconcile:
   // the browser owns the drag, and a menu or an inline input is a thing
   // somebody is looking at.
@@ -251,13 +253,18 @@ const NAV = (() => {
       const seenKey = 'qp.seen.' + sp.id;
       const raw = localStorage.getItem(seenKey);
       const have = Number(sp.events) || 0;
-      if (raw === null || sp.id === currentId) localStorage.setItem(seenKey, String(have));
+      const onScreen = sp.id === currentId && (typeof TERMINAL === 'undefined' || TERMINAL.visibleChat() === sp.id);
+      if (raw === null || onScreen) localStorage.setItem(seenKey, String(have));
       else fresh = !v.select && have > (Number(raw) || 0);
     } catch (e) { /* storage may be unavailable: no signal, no harm */ }
     const last = sp.last || null;
+    const talk = section === 'talk';
+    const pinned = talk && isPinned(sp.id);
+    const draft = talk && sp.id !== currentId && roomDrafts.get(sp.id);
+    const preview = draft ? (draft.text || draft.reply?.name || '').trim().slice(0, 100) : '';
     const sig = [name, sp.events, sp.undecryptable || 0, sp.owned ? 1 : 0,
       sp.frozen ? 1 : 0, sp.id === currentId ? 1 : 0, fresh ? 1 : 0,
-      picked ? 1 : 0, closed ? 1 : 0, v.select ? 1 : 0, LOCALE,
+      picked ? 1 : 0, closed ? 1 : 0, v.select ? 1 : 0, LOCALE, pinned, !!draft, preview,
       sp.character?.central || '', sp.character?.icon || '', sp.avatar || '', sp.peer_principal || '', sp.peer_avatar || '',
       last ? (last.kind + '|' + (last.text || '') + '|' + (last.author || '') + '|' + (last.at || 0)) : '',
       // The clock line changes at midnight without any moment changing.
@@ -269,6 +276,7 @@ const NAV = (() => {
         d.className = 'space' + (!v.select && sp.id === currentId ? ' active' : '') + (fresh ? ' fresh' : '') +
           (picked ? ' picked' : '') + (closed ? ' nav-closed' : '');
         d.setAttribute('role', v.select ? 'checkbox' : 'button');
+        if (talk && sp.id === currentId) d.setAttribute('aria-current', 'true');
         if (v.select) d.setAttribute('aria-checked', String(picked));
         d.tabIndex = 0;
         const an = ARCHETYPES[sp.character?.archetype]?.name || '';
@@ -276,10 +284,15 @@ const NAV = (() => {
         // THE INBOX LINE (UI-1): what was said last, by whom — the line
         // every messenger taught people to read before opening a room.
         // A room with no moment yet still says what kind of place it is.
-        if (last) {
+        if (draft) {
+          bits.push('<strong class="draft-label">' + esc(t('talk.draft')) + '</strong>' +
+            (preview ? ': ' + esc(preview) : ''));
+        } else if (last) {
           const who = last.mine ? t('conv.you') : (last.author || '');
           const what = last.text || t('spaces.last.' + last.kind) || '';
-          bits.push(esc(who ? who + ': ' + what : what));
+          bits.push(esc(who && (!talk || !sp.dyad || last.mine) ? who + ': ' + what : what));
+        } else if (talk) {
+          bits.push(esc(t('talk.first')));
         } else {
           if (an) bits.push(esc(an));
           bits.push(esc(t('spaces.activity.events', { count: sp.events })));
@@ -304,10 +317,16 @@ const NAV = (() => {
               ? `<span class="space-mode">${esc(navModeGlyph(sp.character))}</span>` : '') +
             `<span class="t">${esc(name)}</span>` +
             (fresh ? `<span class="space-new" title="${esc(t('spaces.fresh'))}" aria-label="${esc(t('spaces.fresh'))}">✦</span>` : '') +
-            (sp.owned ? `<span class="owner-tag">${esc(t('spaces.owner'))}</span>` : '') +
+            (!talk && sp.owned ? `<span class="owner-tag" role="img" title="${esc(t('spaces.owner'))}" aria-label="${esc(t('spaces.owner'))}">${spaceIconSVG('home', 14)}</span>` : '') +
             (last && last.at ? `<span class="when">${esc(navWhen(last.at))}</span>` : '') +
           `</span><span class="m">${closed ? esc(t('share.closed')) : bits.join(' · ')}</span></span>` +
           (v.select ? '' : `<button class="nav-more" aria-label="${esc(t('nav.more'))}">⋯</button>`);
+        if (pinned) {
+          const pin = TALK.icon('pin');
+          pin.setAttribute('aria-hidden', 'false');
+          pin.setAttribute('aria-label', t('nav.sec.pinned'));
+          d.querySelector('.space-top .t').after(pin);
+        }
         if (v.select) {
           d.onclick = () => { if (!closed) togglePick(v, sp.id); };
           d.onkeydown = (e) => {
@@ -318,7 +337,7 @@ const NAV = (() => {
         }
         d.onclick = (e) => {
           if (/** @type {HTMLElement} */(e.target).closest('.nav-more, .nav-grip')) return;
-          NAV.onOpen(sp.id);
+          NAV.onOpen(sp.id, talk ? 'chat' : undefined);
         };
         d.onkeydown = (e) => onRowKey(e, sp.id, section, owner);
         const more = /** @type {HTMLElement} */(d.querySelector('.nav-more'));
@@ -587,7 +606,8 @@ const NAV = (() => {
 
   /** Keyboard equivalent, so reordering never needs a mouse. */
   function onRowKey(e, tid, section, owner) {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); NAV.onOpen(tid); return; }
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); NAV.onOpen(tid, section === 'talk' ? 'chat' : undefined); return; }
     const listId = owner || section;
     if ((section !== 'pinned' && !owner) || !e.altKey) return;
     const row = /** @type {HTMLElement} */(e.currentTarget);
@@ -691,11 +711,53 @@ const NAV = (() => {
     // poll — especially once the shell's tick slows down.
     search.oninput = apply;
     search.onkeydown = (e) => {
+      if (e.isComposing) return;
+      if (v.root.classList.contains('talk-inbox') && (e.key === 'Enter' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        const row = v.root.querySelector('.talk-list .space');
+        if (row) { if (e.key === 'Enter') row.click(); else row.focus(); }
+      }
       if (e.key === 'Escape') { search.value = ''; apply(); search.blur(); }
     };
     clear.onclick = () => { search.value = ''; apply(); search.focus(); };
     wrap.append(search, clear);
-    v.root.appendChild(wrap);
+    if (v.select) v.root.appendChild(wrap);
+    else {
+      search.setAttribute('aria-label', t('nav.search'));
+      wrap.prepend(TALK.icon('search'));
+      clear.replaceChildren(TALK.icon('x'));
+      const tools = document.createElement('div');
+      tools.className = 'talk-tools';
+      const tree = document.createElement('button');
+      tree.type = 'button';
+      tree.className = 'talk-tool talk-tree';
+      tree.append(TALK.icon('folders'), TALK.icon('messages-square'));
+      tree.onclick = () => { folders = !folders; paintView(v); };
+      tools.append(wrap, tree);
+      const filters = document.createElement('div');
+      filters.className = 'talk-filters';
+      for (const id of ['all', 'direct', 'groups']) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.filter = id;
+        b.dataset.i18n = 'talk.' + id;
+        b.textContent = t(b.dataset.i18n);
+        b.onclick = () => { filter = id; paintView(v); };
+        filters.appendChild(b);
+      }
+      tools.append(filters);
+      const list = document.createElement('div');
+      list.className = 'talk-list';
+      list.onkeydown = e => {
+        if (!['ArrowDown', 'ArrowUp'].includes(e.key) || !e.target.matches('.space')) return;
+        e.preventDefault();
+        if (e.key === 'ArrowDown') e.target.nextElementSibling?.focus();
+        else (e.target.previousElementSibling || search).focus();
+      };
+      const empty = document.createElement('p');
+      empty.className = 'talk-none';
+      v.root.append(tools, list, empty);
+    }
 
     for (const id of v.sections) {
       const sec = document.createElement('div');
@@ -759,7 +821,10 @@ const NAV = (() => {
     document.addEventListener('keydown', (e) => {
       if (e.key !== '/' || e.metaKey || e.ctrlKey) return;
       if (isTextField(e.target) || isTextField(document.activeElement)) return;
-      e.preventDefault(); search.focus();
+      if (document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      if (isPanelFolded('nav')) setPanel('nav', false);
+      search.focus();
     });
 
     load().then(paintAll);
@@ -820,6 +885,29 @@ const NAV = (() => {
     // empty section has nothing to say and stays out of the way (styles:
     // UI-2, .nav-q).
     v.root.classList.toggle('nav-q', !!q);
+    if (!v.select) {
+      const talk = TALK.active();
+      v.root.classList.toggle('talk-mode', talk);
+      v.root.classList.toggle('talk-inbox', talk && !folders);
+      const tree = v.root.querySelector('.talk-tree');
+      tree.setAttribute('aria-pressed', String(folders));
+      tree.title = t(folders ? 'term.talk' : 'talk.folders');
+      tree.setAttribute('aria-label', tree.title);
+      const input = v.root.querySelector('.nav-search');
+      input.placeholder = t(talk && !folders ? 'term.search' : 'nav.search');
+      input.setAttribute('aria-label', input.placeholder);
+      if (talk && !folders) {
+        for (const b of v.root.querySelectorAll('[data-filter]')) {
+          b.setAttribute('aria-pressed', String(b.dataset.filter === filter));
+        }
+        const ordered = TALK.inbox(spaces, state.pins, filter, q, spaceName);
+        reconcile(v.root.querySelector('.talk-list'), ordered.map(s => spaceRow(v, s, 'talk', '')));
+        const empty = v.root.querySelector('.talk-none');
+        empty.hidden = !!ordered.length;
+        if (!ordered.length) empty.textContent = t(q ? 'talk.none' : 'talk.empty');
+        return;
+      }
+    }
     // The AI is not a person and not an ordinary room, so it gets its own
     // line rather than hiding among the spaces.
     // In SELECTION mode the list is destinations, and a destination this
@@ -1035,8 +1123,9 @@ const NAV = (() => {
 
   return {
     mount, mountPicker, render, busy, addRef, relabel,
+    repaint() { if (busy()) pendingPaint = true; else paintAll(); },
     sources, addSource, removeSource, officialOff, setOfficialOff,
-    /** @type {(id:string)=>void} */
+    /** @type {(id:string, view?:string)=>void} */
     onOpen: () => {},
     noteRecent,
     get state() { return state; },

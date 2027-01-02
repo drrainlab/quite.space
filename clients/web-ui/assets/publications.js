@@ -34,7 +34,11 @@ function randHex16() {
   return [...b].map(x => x.toString(16).padStart(2, '0')).join('');
 }
 
-function switchView(v) {
+function switchView(v, restoreSharing = true) {
+  if (pubView === 'posts' && v !== 'posts') {
+    pubNav++;
+    if (typeof ATMO !== 'undefined') ATMO.unmount();
+  }
   pubView = v;
   // Chat and Shelf are not reading, and neither is the post FEED — only an
   // open article is. refreshPosts() below turns it off for the feed case.
@@ -44,8 +48,8 @@ function switchView(v) {
   if (typeof navMarkActive === 'function') navMarkActive(v);
   const posts = v === 'posts', shelf = v === 'shelf', objects = v === 'objects',
     field = v === 'field', files = v === 'files', links = v === 'links',
-    materials = v === 'materials';
-  const chat = !posts && !shelf && !objects && !field && !files && !links && !materials;
+    materials = v === 'materials', instruments = v === 'instruments';
+  const chat = v === 'chat';
   document.getElementById('log').style.display = chat ? '' : 'none';
   document.getElementById('composer').style.display = chat ? '' : 'none';
   document.getElementById('cards').style.display = chat ? '' : 'none';
@@ -53,6 +57,12 @@ function switchView(v) {
   document.getElementById('shelf').style.display = shelf ? '' : 'none';
   document.getElementById('objects').style.display = objects ? '' : 'none';
   document.getElementById('field').style.display = field ? '' : 'none';
+  document.getElementById('instruments').style.display = instruments ? '' : 'none';
+  const content = document.getElementById('content');
+  content.classList.toggle('non-chat', !chat);
+  content.dataset.view = v;
+  if (chat) growComposer();
+  if (instruments) INSTRUMENTS.show();
   document.getElementById('files').style.display = files ? '' : 'none';
   document.getElementById('links').style.display = links ? '' : 'none';
   document.getElementById('materials').style.display = materials ? '' : 'none';
@@ -61,10 +71,14 @@ function switchView(v) {
   if (posts) refreshPosts();
   if (shelf) refreshShelf();
   if (objects) refreshObjects();
-  if (field) { refreshField(); fieldOnEnter(); }
+  if (field) { refreshField(); fieldOnEnter(restoreSharing); }
   if (files && typeof refreshLibrary === 'function') refreshLibrary('files');
   if (links && typeof refreshLibrary === 'function') refreshLibrary('links');
   if (materials && typeof refreshLibrary === 'function') refreshLibrary('materials');
+  if (typeof TERMINAL !== 'undefined') {
+    renderPublicSurface(currentSpace());
+    TERMINAL.paint();
+  }
 }
 
 // pubNav is a navigation token: refreshPosts (the LIST) and openPub (an
@@ -91,11 +105,21 @@ async function refreshPosts() {
   });
   try {
     const r = await api(`/api/spaces/${current}/publications`);
+    if (nav !== pubNav) return;
     feed.innerHTML = '';
     if (!r.publications.length) {
       const e = document.createElement('div');
-      e.className = 'empty-spaces';
-      e.textContent = 'No posts yet — write the first one.';
+      e.className = 'term-blank';
+      e.innerHTML = spaceIconSVG('layers', 48);
+      const title = document.createElement('h3');
+      title.dataset.i18n = 'term.noPosts';
+      title.textContent = t(title.dataset.i18n);
+      const discover = document.createElement('button');
+      discover.className = 'btn-plain';
+      discover.dataset.i18n = 'ui.header.discover.title';
+      discover.textContent = t(discover.dataset.i18n);
+      discover.onclick = openDiscover;
+      e.append(title, discover);
       feed.appendChild(e);
     }
     for (const p of r.publications) {
@@ -178,9 +202,10 @@ async function refreshPosts() {
 
 async function openPub(docID, mode) {
   openDocID = docID;
-  pubNav++;
+  const nav = ++pubNav, space = current;
   try {
     const p = await api(`/api/spaces/${current}/publications/${docID}`);
+    if (nav !== pubNav || space !== current) return;
     // mode is the entry chosen in the feed: 'quiet' | 'sound' | undefined
     // (a plain click — still and silent). The door click there is the user
     // gesture that satisfies audio autoplay; it must ride along rather than

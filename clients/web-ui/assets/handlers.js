@@ -33,7 +33,7 @@
 
 const UI_HANDLERS = [
   /*   0 click    */ (event, el) => { togglePanel('nav'); },
-  /*   1 click    */ (event, el) => { dlgLan.showModal(); },
+  /*   1 click    */ (event, el) => { TERMINAL.open('network'); },
   /*   2 click    */ (event, el) => { openWizard(); },
   /*   3 click    */ (event, el) => { openJoinDialog(); },
   /*   4 click    */ (event, el) => { openDiscover(); },
@@ -319,7 +319,7 @@ const UI_HANDLERS = [
   /* 271 click    */ (event, el) => { meToggle('backupBlock'); },
   /* 272 click    */ (event, el) => { fieldPlaceMarker(); },
   /* 273 click    */ (event, el) => { document.getElementById('dlgMarker').close(); },
-  /* 274 click    */ (event, el) => { toggleMembers(); },
+  /* 274 click    */ (event, el) => { if (el.dataset.instruments === 'true') TERMINAL.open('instruments'); else toggleMembers(); },
   /* 275 click    */ (event, el) => { convMoreToggle(event, el); },
   /* 276 click    */ (event, el) => { setReceiveLocked(true); },
   /* 277 click    */ (event, el) => { setReceiveLocked(false); },

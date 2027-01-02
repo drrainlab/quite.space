@@ -1,0 +1,207 @@
+/* Talk shares Navigator's room rows, the space's accent and the one composer. */
+.talk-icon { width: 20px; height: 20px; display: block; flex: none; pointer-events: none; }
+.talk-tool {
+  display: inline-grid; place-items: center; flex: none;
+  width: 38px; height: 38px; padding: 0; border: 0; border-radius: 50%;
+  color: var(--dim); background: transparent;
+}
+.talk-tool:hover, .talk-tool[aria-expanded=true], .talk-tool[aria-pressed=true] {
+  background: color-mix(in srgb, var(--acc) 12%, transparent); color: var(--acc);
+}
+.talk-tool:disabled { opacity: .4; background: none; color: var(--dim); }
+.talk-tree[aria-pressed=false] [data-icon=messages-square],
+.talk-tree[aria-pressed=true] [data-icon=folders] { display: none; }
+#talkFind[hidden], #talkLatest[hidden], .talk-none[hidden],
+#nav.talk-inbox .nav-sec, #nav:not(.talk-inbox) :is(.talk-list, .talk-filters, .talk-none),
+#nav:not(.talk-mode) .talk-tree, body:not(.talk-mode) #talkFindBtn, #talkViewsBtn { display: none; }
+
+/* Chats and folders use the same search field. */
+@media (min-width: 1100px) {
+  body.talk-mode main { --w-nav: 302px; }
+}
+.talk-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; margin-block: 4px 8px; }
+.talk-tools .nav-search-wrap { margin: 0; }
+.talk-tools .nav-search-wrap::before { content: none; }
+.talk-tools .nav-search-wrap > svg { position: absolute; left: 12px; color: var(--dim); width: 17px; }
+.talk-tools .nav-search { padding-left: 37px; min-height: 39px; font-size: calc(14px * var(--font-scale)); }
+.talk-tools .nav-search-clear { padding: 6px; color: var(--dim); }
+.talk-filters { grid-column: 1 / -1; display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+.talk-filters button {
+  position: relative; flex: 1; background: none; padding: 0 3px; border: 0; min-height: 38px;
+  color: var(--dim); font: 550 calc(13px * var(--font-scale))/1.25 var(--font-sans);
+}
+.talk-filters button:hover { color: var(--fg); }
+.talk-filters button[aria-pressed=true] { color: var(--accent); }
+.talk-filters button[aria-pressed=true]::after {
+  content: ""; height: 2px; position: absolute; inset: auto 15% -1px;
+  background: currentColor; border-radius: 2px;
+}
+.talk-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.talk-list .space { position: relative; min-height: 66px; padding: 9px 10px; gap: 12px; }
+.talk-list .space.active { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.talk-list .space-av { width: 44px; height: 44px; }
+.talk-list .space-top { align-items: center; }
+.talk-list .space .t { font-size: calc(14px * var(--font-scale)); line-height: 1.4; letter-spacing: 0; }
+.talk-list .space .m { margin-top: 3px; font: 400 calc(13px * var(--font-scale))/1.4 var(--font-sans); }
+.talk-list .space .when { color: var(--dim); flex: none; letter-spacing: 0; }
+.talk-list .draft-label { font-weight: 500; color: var(--accent); }
+.talk-list [data-icon=pin] { width: 13px; height: 13px; color: var(--accent); }
+.talk-none { margin: 24px auto; color: var(--dim); text-align: center; font: 400 var(--text-meta) var(--font-sans); }
+@media (hover: hover) {
+  .talk-list .nav-more { position: absolute; right: 6px; top: 4px; width: 36px; height: 32px; padding: 0; }
+  .talk-list .space:is(:hover, :focus-within) .when { visibility: hidden; }
+  .talk-list .space-top:not(:has(.when)) { padding-right: 32px; }
+}
+
+/* One identity line with room tools. The section chooser folds on phones. */
+.conv-caption { display: contents; }
+body.talk-mode #convbar { gap: 8px; }
+body.talk-mode #convMode:empty { display: none; }
+body.talk-mode .conv-caption {
+  display: flex; flex-direction: column; justify-content: center;
+  min-width: 0; flex: 1 1 80px; order: 2; gap: 2px;
+}
+body.talk-mode #convTitle {
+  flex: none; font-size: calc(16px * var(--font-scale)); line-height: 1.25; letter-spacing: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+body.talk-mode #convSub {
+  display: block; font: 400 calc(12px * var(--font-scale))/1.35 var(--font-sans);
+  width: fit-content; max-width: 100%; color: var(--dim); letter-spacing: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+body.talk-mode #convSub::before { content: none; }
+body.talk-mode #convSub:hover { color: var(--acc); }
+#talkFindBtn { order: 8; }
+@media (min-width: 601px) {
+  body.talk-mode.fold-nav #sidebar { visibility: hidden; }
+}
+@media (min-width: 601px) and (max-width: 1050px) {
+  body.talk-mode #convbar { gap: 4px; }
+  body.talk-mode #viewSwitch { flex: 0 1 auto; margin: 0; }
+  body.talk-mode:not(.fold-nav) #talkViewsBtn { display: grid; order: 8; }
+  body.talk-mode:not(.fold-nav) #convbar:not(.views-open) #viewSwitch { display: none; }
+  body.talk-mode:not(.fold-nav) #convbar.views-open #viewSwitch { flex: 1 1 100%; }
+}
+#talkFind {
+  display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 12px 8px;
+  border-bottom: 1px solid var(--line);
+}
+#talkNeedle {
+  min-width: 0; flex: 1; height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 22px;
+  font: 400 calc(15px * var(--font-scale))/1.4 var(--font-sans);
+  background: var(--surface-raised); color: var(--fg); appearance: none;
+}
+#talkNeedle:focus { outline: none; border-color: var(--acc); }
+#talkCount { color: var(--dim); font: 400 12px var(--font-mono); white-space: nowrap; margin-inline: 5px; }
+body.talk-mode #content :is(#persona, #honesty, #cards):empty { display: none; }
+
+/* Keep a readable measure without bringing the speech balloons back. */
+body.talk-mode #content { --talk-inset: max(20px, (100% - 940px) / 2); }
+body.talk-mode #log {
+  padding: 10px var(--talk-inset) 20px;
+  overflow-x: hidden; overscroll-behavior: contain; scroll-padding-block: 18px;
+}
+#log .day-sep { opacity: 1; color: var(--dim); margin: 14px 0 6px; letter-spacing: 0; }
+#log .day-sep:first-child { margin-top: 4px; }
+#log .talk-hit { box-shadow: -3px 0 var(--acc); background: color-mix(in srgb, var(--acc) 9%, transparent); }
+#log ::highlight(talk-match) { background: var(--acc); color: var(--on-accent); }
+#log .msg { max-width: min(748px, calc(100% - 216px)); }
+#log .media-run .msg { max-width: 100%; }
+#log .msg .who { margin-bottom: 3px; }
+#log .msg .who-name { font-size: calc(14px * var(--font-scale)); letter-spacing: 0; }
+#log .msg .who-time { white-space: nowrap; }
+#log .reply-to { font-size: calc(13px * var(--font-scale)); padding: 6px 10px; gap: 2px; }
+#log .reply-text { color: var(--dim); }
+#log .msg.own .who-name { color: var(--acc); }
+#log .msg .bubble { font-size: calc(15.5px * var(--font-scale)); line-height: 1.48; }
+#log .msg .who-time, #log .msg:not(.k-visual):not(.k-video) .bubble .stamp {
+  color: var(--dim); opacity: 1; font-size: calc(11px * var(--font-scale)); letter-spacing: 0;
+}
+#log .msg .mk { z-index: 4; text-decoration: none; }
+#log .msg.tools-inline .mk { right: auto; bottom: auto; }
+#log .msg.tools-inline .mk::before { inset: auto 0 -14px; height: 15px; width: auto; }
+#log .mk-act { display: inline-flex; align-items: center; justify-content: center; gap: 2px; padding: 0 6px; min-width: 31px; height: 32px; }
+#log .mk-act svg { width: 17px; height: 17px; }
+#log .kept svg { fill: currentColor; }
+#log .msg:focus-visible { outline: 1px solid var(--acc); outline-offset: 3px; }
+#log .msg:focus-within { z-index: 2; }
+#log .msg:hover { z-index: 1; }
+#log .msg.acting { z-index: 3; }
+@container conversation (max-width: 660px) {
+  #log .msg { max-width: 100%; }
+  #log .msg .mk { left: auto; right: 0; bottom: calc(100% + 3px); top: auto; }
+}
+#talkFloor { position: relative; flex: none; height: 0; z-index: 4; }
+#talkLatest {
+  position: absolute; right: var(--talk-inset); bottom: 12px;
+  display: flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; padding: 0; border-radius: 50%;
+  color: var(--acc); background: var(--panel); border: 1px solid var(--line);
+  box-shadow: 0 4px 12px #0002;
+}
+#talkLatest:hover { background: var(--surface-raised); }
+#replyBar {
+  display: flex; align-items: center; gap: 10px; padding: 6px 12px;
+  margin: 0 var(--talk-inset) 6px; border-left: 2px solid var(--acc); color: var(--acc);
+}
+#replyBar .reply-to {
+  display: flex; flex-direction: column; min-width: 0; gap: 3px; align-items: start; margin: 0;
+  background: transparent; padding: 0; border: 0; text-align: left;
+}
+#replyBar .reply-who, #replyBar .reply-text {
+  display: block; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+  font: 500 calc(13px * var(--font-scale))/1.35 var(--font-sans);
+}
+#replyBar .reply-text { color: var(--dim); font-weight: 400; }
+#replyBar .reply-cancel { padding: 0; display: grid; place-items: center; width: 38px; height: 38px; flex: none; }
+#content #composer button[type=submit]::before { content: none; }
+#content #composer button[type=submit] { display: grid; place-items: center; padding: 0; }
+#composer #presenceBtn::before { content: none; }
+#presenceBtn .talk-icon { width: 18px; height: 18px; }
+#presencePicker.live .talk-icon { display: none; }
+#composer .ic { display: grid; place-items: center; padding: 0; }
+body.talk-mode #composer { margin-inline: var(--talk-inset); }
+body.talk-mode #text { font-size: calc(16px * var(--font-scale)); }
+@media (max-width: 600px) {
+  body.talk-mode #sidebar { width: 100%; max-width: none; background: var(--bg); }
+  body.talk-mode #content { --talk-inset: 10px; }
+  .talk-tool, #replyBar .reply-cancel { width: 44px; height: 44px; }
+  .talk-tools .nav-search, .talk-filters button { min-height: 44px; }
+  .talk-tools .nav-search, #talkNeedle { font-size: 16px; }
+  .talk-list .space { gap: 10px; padding: 10px 0 10px 9px; }
+  .talk-list .space .t { font-size: calc(15px * var(--font-scale)); }
+  .talk-list .space .m { font-size: calc(14px * var(--font-scale)); }
+  body.talk-mode #convbar { padding: 3px 8px 6px; }
+  body.talk-mode .convbar-id { gap: 0; }
+  body.talk-mode .conv-caption { order: 0; margin-left: 10px; }
+  body.talk-mode .convbar-id > span[style*="flex:1"] { display: none; }
+  body.talk-mode #talkFindBtn { order: 0; }
+  body.talk-mode #talkViewsBtn { display: grid; }
+  body.talk-mode #convbar:not(.views-open) .convbar-nav { display: none; }
+  body.talk-mode #nowChip { max-width: 18%; overflow: hidden; text-overflow: ellipsis; }
+  #talkFind { gap: 0; padding: 0 6px 5px 10px; }
+  #talkCount { font-size: 11px; }
+  body.talk-mode #log { padding-inline: 14px; }
+  #content #composer:has(#text:placeholder-shown) button[type=submit],
+  #composer:has(#text:not(:placeholder-shown)) #voiceBtn:not(.rec) { display: none; }
+  #composer #voiceBtn:not(.rec) { background: var(--acc-run); color: var(--on-accent); }
+  #composer #text { padding-inline: 7px; }
+  #log .msg { column-gap: 9px; }
+  #log .msg .bubble { font-size: calc(16px * var(--font-scale)); }
+  #log .msg .mk { padding: 1px; gap: 0; }
+  #log .mk-act { padding: 0 4px; min-width: 40px; height: 44px; }
+  #log .mk-act svg { width: 19px; height: 19px; }
+  /* Touch WebViews can keep the previous hover long after a swipe. */
+  #log .msg .mk { display: none; }
+  #log .msg:is(.acting, :focus-visible) .mk, #log .msg:has(.mk:focus-visible) .mk {
+    display: inline-flex; opacity: 1; visibility: visible;
+  }
+  #log .msg.other:not(:has(pre, table, audio, video, .thumb)) { touch-action: pan-y pinch-zoom; }
+  #log .msg.reply-drag { transform: translateX(var(--reply-x)); }
+  #log .msg.reply-drag::before {
+    content: "\21a9"; position: absolute; left: -34px; top: 5px; color: var(--dim);
+    font-size: 22px;
+  }
+  #log .msg.reply-ready::before { color: var(--acc); }
+}
