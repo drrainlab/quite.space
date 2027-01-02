@@ -11,6 +11,12 @@ from the built-in greenhouse simulator, and the map uses fictional positions.
 The wide shots combine crops of these screens with AI-generated VHS artwork.
 The illustrated devices are not hardware photos.
 
+The [Talk animation](../../docs/screens/field-tapes/talk-in-motion.gif) is
+an exception: it is a silent, accelerated capture of the English
+[interactive demo](https://quite.space/#demo). The web animation recreates
+the Talk layout and the six default reactions from `pine-vibes.v1`.
+It uses fictional conversations and readings, not a connected client.
+
 ## Original examples
 
 ```sh

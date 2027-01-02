@@ -1,6 +1,6 @@
 ![quite.space: the connection stays yours. Maya and Finn plan a canoe trip in a shared chat.](docs/screens/field-tapes/cover.webp)
 
-[**Download**](#download) · [Run from source](#run-from-source) · [Guide](https://quite.space/docs/) · [По-русски](https://quite.space/ru/docs/) · [Releases](https://github.com/drrainlab/quite.space/releases) · [quite.space](https://quite.space/)
+[**Download**](#download) · [**Try Talk**](https://quite.space/#demo) · [Run from source](#run-from-source) · [Guide](https://quite.space/docs/) · [По-русски](https://quite.space/ru/docs/) · [Releases](https://github.com/drrainlab/quite.space/releases) · [quite.space](https://quite.space/)
 
 **Quite Space is a local-first messenger.** You keep your history on your
 devices. Invite someone with a link or five words, without registering an
@@ -11,6 +11,16 @@ By the time you get back, it can hold the route, a recording of the crossing
 and a note about the exact second the dock started to sing.
 
 ## Field tapes
+
+### One evening, three conversations
+
+Maya flashes a light across the lake. You send a spark back.
+In Quite, a reaction moves through the message itself. We call it a *resonance*.
+
+[![Talk in motion: a spark lights up the lake, a heart rises over the greenhouse and the studio photo pulses twice.](docs/screens/field-tapes/talk-in-motion.gif)](https://quite.space/#demo)
+
+[Try all six reactions in the interactive demo](https://quite.space/#demo).
+These conversations are staged. Nothing you tap is sent to anyone.
 
 ### Out of cell range
 
